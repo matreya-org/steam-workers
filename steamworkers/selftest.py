@@ -95,6 +95,11 @@ def run():
     check("скрипт терминала сбрасывает среду PyInstaller в собранной версии",
           "PYINSTALLER_RESET_ENVIRONMENT" in osutil.script_text(["x"], "/tmp", "linux", frozen=True)
           and "PYINSTALLER_RESET_ENVIRONMENT" not in osutil.script_text(["x"], "/tmp", "linux", frozen=False))
+    check("скрипт терминала передаёт каталог данных", "STEAMWORKERS_HOME=/d" in osutil.script_text(["x"], "/tmp", "linux", extra_env={"STEAMWORKERS_HOME": "/d"})
+          and 'set "STEAMWORKERS_HOME=C:\\d"' in osutil.script_text(["x"], "C:\\t", "win32", extra_env={"STEAMWORKERS_HOME": "C:\\d"}))
+    sp = pathlib.Path(tmp) / "script-check.bat"
+    osutil.write_script(sp, "a\r\nb\r\n")
+    check("скрипт записывается без перевода строк (Python 3.9)", sp.read_bytes() == b"a\r\nb\r\n")
     check("Linux/macOS: изолированная среда задаёт HOME", osutil.isolated_env("/h", "linux")["HOME"] == "/h")
     # агенты: режим локальной LM Studio не получает ключ OpenRouter (если программы установлены)
     for kind in ("opencode-lms", "claude-lms"):

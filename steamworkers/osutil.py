@@ -94,24 +94,32 @@ def terminal_candidates(script, platform=None):
             ["kitty", "bash", s], ["alacritty", "-e", "bash", s], ["x-terminal-emulator", "-e", "bash", s], ["xterm", "-e", "bash", s]]
 
 
-def script_text(argv, cwd, platform=None, frozen=False):
+def script_text(argv, cwd, platform=None, frozen=False, extra_env=None):
     platform = platform or sys.platform
     if platform.startswith("win"):
         reset = "set PYINSTALLER_RESET_ENVIRONMENT=1\r\n" if frozen else ""
+        reset += "".join('set "%s=%s"\r\n' % (k, v) for k, v in (extra_env or {}).items())
         return "@echo off\r\n" + reset + "cd /d " + subprocess.list2cmdline([str(cwd)]) + "\r\n" + subprocess.list2cmdline(argv) + "\r\necho.\r\npause\r\n"
     import shlex
     reset = "export PYINSTALLER_RESET_ENVIRONMENT=1\n" if frozen else ""
+    reset += "".join("export %s=%s\n" % (k, shlex.quote(str(v))) for k, v in (extra_env or {}).items())
     return "#!/bin/bash\nrm -- \"$0\"\n" + reset + "cd " + shlex.quote(str(cwd)) + "\n" + " ".join(shlex.quote(a) for a in argv) + "\n"
 
 
-def launch_terminal(argv, cwd, run_dir, tag, platform=None):
+def write_script(path, text):
+    """Пишет скрипт без перевода строк (на Windows нужны \r\n как есть). Path.write_text(newline=) есть только с Python 3.10, а мы поддерживаем 3.9."""
+    with open(str(path), "w", encoding="utf8", newline="") as f:
+        f.write(text)
+
+
+def launch_terminal(argv, cwd, run_dir, tag, platform=None, extra_env=None):
     """Открывает окно терминала и запускает в нём argv. Возвращает путь скрипта."""
     platform = platform or sys.platform
     run_dir = pathlib.Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     ext = ".bat" if platform.startswith("win") else (".command" if platform == "darwin" else ".sh")
     f = run_dir / (tag + ext)
-    f.write_text(script_text(argv, cwd, platform, frozen=bool(getattr(sys, "frozen", False))), encoding="utf8", newline="")
+    write_script(f, script_text(argv, cwd, platform, frozen=bool(getattr(sys, "frozen", False)), extra_env=extra_env))
     if not platform.startswith("win"):
         f.chmod(0o755)
     for cmd in terminal_candidates(f, platform):

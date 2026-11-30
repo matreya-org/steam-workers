@@ -1,6 +1,7 @@
 """Запуск агентов (OpenCode, Claude Code с плагином EGM) на бесплатных моделях OpenRouter или на локальной LM Studio.
 Агент работает со своей домашней папкой и своими каталогами конфигурации: личные файлы и правила пользователя не подхватываются."""
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -100,7 +101,10 @@ def launch(kind, model, ack):
     agent_env(kind, model, key=None if kind.endswith("-lms") else "x")  # быстрая проверка, что программа найдена (ключ в конфиг не пишется)
     paths.SANDBOX.mkdir(parents=True, exist_ok=True)
     argv = paths.self_cmd("exec-agent", kind, model, str(paths.SANDBOX))
-    osutil.launch_terminal(argv, paths.SANDBOX, paths.RUN, "%s-%d" % (kind, int(time.time())))
+    extra = {"STEAMWORKERS_HOME": str(paths.DATA)}          # окно терминала не наследует среду страницы
+    if os.environ.get("STEAMWORKERS_KEYSTORE"):
+        extra["STEAMWORKERS_KEYSTORE"] = os.environ["STEAMWORKERS_KEYSTORE"]
+    osutil.launch_terminal(argv, paths.SANDBOX, paths.RUN, "%s-%d" % (kind, int(time.time())), extra_env=extra)
     return "Двигатель запущен в окне терминала. Работает в папке " + str(paths.SANDBOX)
 
 
