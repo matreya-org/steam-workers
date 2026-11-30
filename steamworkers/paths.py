@@ -14,7 +14,12 @@ UI = RES / "steamworkers" / "ui" / "index.html"
 def self_cmd(*args):
     """Команда, которой программа запускает саму себя (MCP-воркер, окно агента). В собранной версии флага -I нет."""
     if FROZEN:
-        return [sys.executable] + list(args)
+        exe = sys.executable
+        if sys.platform.startswith("win") and os.path.basename(exe).lower() == "steam workers.exe":
+            console = pathlib.Path(exe).parent.parent / "steam-workers" / "steam-workers.exe"      # у оконной программы Windows нет stdio
+            if console.exists():
+                exe = str(console)
+        return [exe] + list(args)
     return [sys.executable, "-I", str(START)] + list(args)
 DATA = pathlib.Path(os.environ.get("STEAMWORKERS_HOME") or (pathlib.Path.home() / ".steam-workers"))
 STATE, LEDGER = DATA / "state.json", DATA / "ledger.jsonl"

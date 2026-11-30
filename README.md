@@ -16,14 +16,14 @@
 (пока это предварительные сборки без подписи разработчика), распакуйте и запустите:
 - **macOS (Apple Silicon):** положите `Steam Workers.app` в папку «Программы» (не запускайте из «Загрузок»: путь попадает в настройки IDE). Первый запуск: двойной щелчок,
   затем «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть». Сборки для Intel Mac пока нет.
-- **Windows:** запустите `steam-workers.exe` из распакованной папки. Если Windows SmartScreen предупредит, нажмите «Подробнее» → «Выполнить в любом случае».
-  Закрытие чёрного окна останавливает программу.
-- **Linux:** `tar xzf steam-workers-*.tar.gz && ./steam-workers/steam-workers`. Окно браузера откроется само.
+- **Windows:** в распакованной папке запустите `Steam Workers\\Steam Workers.exe` (простое окно). Если Windows SmartScreen предупредит, нажмите «Подробнее» → «Выполнить в любом случае».
+  Папка `steam-workers` с консольной программой нужна для IDE (MCP-процессы воркеров): не удаляйте её и не разделяйте папки.
+- **Linux:** `tar xzf steam-workers-*.tar.gz && ./steam-workers/steam-workers` откроет простое окно (нужен графический сеанс). `./steam-workers/steam-workers serve` откроет стимпанк-страницу в браузере.
 
 Проверить скачанное: сравните сумму из файла `SHA256SUMS` или выполните `gh attestation verify <файл> --repo matreya-org/steam-workers`.
 Без подписи разработчика программа не проходит автоматическую проверку операционной системы: скачивайте только со страницы Releases этого репозитория.
 
-**Вариант 2: из исходников.** Нужен Python 3.9 или новее: `python start.py`.
+**Вариант 2: из исходников.** Нужен Python 3.9 или новее: `python start.py` (простое окно на tkinter; если tkinter нет, откроется веб-страница). Стимпанк-страница в браузере: `python start.py serve`.
 
 **Дальше (оба варианта).**
 1. Для агентов нужны [OpenCode](https://opencode.ai) и/или [Claude Code](https://claude.com/claude-code); для режима LM Studio: [LM Studio](https://lmstudio.ai).
@@ -49,7 +49,8 @@
 
 ## Команды
 ```
-python start.py                      # страница-лаунчер (в готовой программе: steam-workers без аргументов)
+python start.py                      # простое окно (в готовой программе: запуск без аргументов)
+python start.py serve                # стимпанк-страница в браузере
 python start.py ask "вопрос" [--worker имя] [--cross]
 python start.py status
 python start.py selftest             # без сети и без ключа

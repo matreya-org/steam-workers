@@ -121,6 +121,14 @@ def run():
         osutil.opencode_desktop_bin = real
     check("Linux: графическая среда передаётся только для приложений с окном",
           "DISPLAY" not in osutil.isolated_env("/h", "linux", gui=False) or not os.environ.get("DISPLAY"))
+    from . import desktop_text
+    st_ok = desktop_text.format_status({"key": True, "store": "keyring", "key_limit": 0.5, "key_usage": 0.0, "free": {"used": 3, "limit": 1000},
+                                        "own_count": 1, "daily_cap": 40, "halt": False, "lms": False, "max_limit": 0.5})
+    st_bad = desktop_text.format_status({"key": True, "store": "file", "key_limit": None, "halt": True, "lms": True, "max_limit": 0.5})
+    st_none = desktop_text.format_status({"key": False})
+    check("окно: текст состояния при нормальном ключе", "в норме" in st_ok and "3 из 1000" in st_ok and "Внимание" not in st_ok)
+    check("окно: предупреждение про лимит и сработавший предохранитель", "Внимание" in st_bad and "СРАБОТАЛ" in st_bad)
+    check("окно: подсказка, когда ключа нет", "не залит" in st_none)
     n_ok = sum(_results)
     print("%d из %d проверок" % (n_ok, len(_results)))
     return all(_results)

@@ -34,6 +34,10 @@ def check(name, cond, extra=""):
 r = subprocess.run([exe, "selftest"], env=env, capture_output=True, text=True, timeout=300, encoding="utf-8", errors="replace")
 check("selftest собранной программы", r.returncode == 0, r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr[-200:])
 
+# 1б. оконная часть собрана: Tk на месте
+r = subprocess.run([exe, "tkcheck"], env=env, capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace")
+check("Tk внутри собранной программы", r.returncode == 0 and "Tcl/Tk" in r.stdout, r.stdout.strip())
+
 # 2. хранилище ключа (в какое именно попало, показываем; запись и чтение должны работать хоть в какое-то)
 r = subprocess.run([exe, "keycheck"], env=env, capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
 check("запись и чтение ключа", r.returncode == 0, r.stdout.strip())
@@ -75,6 +79,20 @@ except Exception as e:
 finally:
     if p.poll() is None:
         p.kill()
+
+# 5. окно запускается и не падает (только где есть графическая сессия: задаётся переменной GUI_EXE)
+if os.environ.get("GUI_EXE"):
+    g = subprocess.Popen([os.environ["GUI_EXE"]], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    import time
+    time.sleep(6)
+    alive = g.poll() is None
+    check("окно Steam Workers открылось и работает 6 секунд", alive, "" if alive else "код выхода %s" % g.returncode)
+    if alive:
+        g.terminate()
+        try:
+            g.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            g.kill()
 
 print("итог:", "все проверки пройдены" if not fails else "провалены: " + ", ".join(fails))
 sys.exit(1 if fails else 0)

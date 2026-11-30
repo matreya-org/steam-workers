@@ -1,4 +1,4 @@
-"""Точка входа: python start.py [serve | ask | status | selftest | mcp ИМЯ | exec-agent ВИД МОДЕЛЬ ПАПКА]"""
+"""Точка входа: python start.py [app | serve | ask | status | selftest | mcp ИМЯ | exec-agent ВИД МОДЕЛЬ ПАПКА]"""
 import argparse
 import sys
 
@@ -17,15 +17,28 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="start.py", description="Steam Workers: воркеры-исследователи на бесплатных моделях OpenRouter")
     sub = ap.add_subparsers(dest="cmd")
     s = sub.add_parser("serve"); s.add_argument("--no-open", action="store_true")
+    sub.add_parser("app"); sub.add_parser("tkcheck")
     a = sub.add_parser("ask"); a.add_argument("question"); a.add_argument("--worker"); a.add_argument("--cross", action="store_true")
     sub.add_parser("status"); sub.add_parser("selftest"); sub.add_parser("repair"); sub.add_parser("keycheck")
     m = sub.add_parser("mcp"); m.add_argument("name")
     e = sub.add_parser("exec-agent"); e.add_argument("kind"); e.add_argument("model"); e.add_argument("folder")
     args = ap.parse_known_args(argv)[0]
-    cmd = args.cmd or "serve"
+    cmd = args.cmd or "app"
     from . import engine as E
     try:
-        if cmd == "serve":
+        if cmd == "app":
+            try:
+                from . import desktop
+            except ImportError:
+                print("Окно недоступно (нет tkinter): запускаю веб-страницу")
+                from . import web
+                web.serve(open_browser=True)
+            else:
+                desktop.main()
+        elif cmd == "tkcheck":
+            import tkinter
+            print("Tcl/Tk", tkinter.Tcl().call("info", "patchlevel"))
+        elif cmd == "serve":
             from . import web
             web.serve(open_browser=not getattr(args, "no_open", False))
         elif cmd == "ask":

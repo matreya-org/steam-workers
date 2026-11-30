@@ -28,7 +28,9 @@ jobs:
         run: python packaging/build.py
       - name: Smoke test the built program (selftest, key store, MCP child, web page, shutdown)
         shell: bash
-        run: python packaging/smoke.py "$(cat release/EXE_PATH.txt)"
+        run: |
+          if [ "$RUNNER_OS" != "Linux" ] && [ -f release/GUI_EXE_PATH.txt ]; then export GUI_EXE="$(cat release/GUI_EXE_PATH.txt)"; fi
+          python packaging/smoke.py "$(cat release/EXE_PATH.txt)"
       - name: Show list of built files
         shell: bash
         run: ls -la release
