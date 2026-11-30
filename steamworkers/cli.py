@@ -27,10 +27,13 @@ def main(argv=None):
     from . import engine as E
     try:
         if cmd == "app":
+            from . import osutil
             try:
+                if not osutil.tk_usable():
+                    raise ImportError("Tk 8.5 на macOS рисует пустое окно")
                 from . import desktop
-            except ImportError:
-                print("Окно недоступно (нет tkinter): запускаю веб-страницу")
+            except ImportError as why:
+                print("Окно недоступно (%s): открываю веб-страницу" % why)
                 from . import web
                 web.serve(open_browser=True)
             else:

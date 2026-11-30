@@ -129,6 +129,8 @@ def run():
     check("окно: текст состояния при нормальном ключе", "в норме" in st_ok and "3 из 1000" in st_ok and "Внимание" not in st_ok)
     check("окно: предупреждение про лимит и сработавший предохранитель", "Внимание" in st_bad and "СРАБОТАЛ" in st_bad)
     check("окно: подсказка, когда ключа нет", "не залит" in st_none)
+    check("macOS со старым Tk 8.5 окно не открывает (пустое окно), с Tk 8.6 открывает",
+          not osutil.tk_usable("darwin", "8.5.9") and osutil.tk_usable("darwin", "8.6.15") and osutil.tk_usable("win32", "8.6.13") and osutil.tk_usable("linux", "8.6.14"))
     n_ok = sum(_results)
     print("%d из %d проверок" % (n_ok, len(_results)))
     return all(_results)

@@ -35,6 +35,18 @@ def unstable_location(path, platform=None):
     return False
 
 
+def tk_usable(platform=None, version=None):
+    """Можно ли открывать окно tkinter. Системный Tk 8.5 из Xcode на новых macOS рисует пустое окно: там вместо окна открываем веб-страницу."""
+    platform = platform or sys.platform
+    if version is None:
+        try:
+            import tkinter
+            version = str(tkinter.Tcl().call("info", "patchlevel"))
+        except Exception:
+            return False
+    return not (platform == "darwin" and str(version).startswith("8.5"))
+
+
 def open_url(url):
     webbrowser.open(url)
 
