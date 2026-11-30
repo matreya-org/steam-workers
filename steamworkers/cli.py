@@ -3,7 +3,17 @@ import argparse
 import sys
 
 
+def _utf8():
+    """На Windows консоль по умолчанию не UTF-8: русский текст в print иначе роняет программу."""
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
 def main(argv=None):
+    _utf8()
     ap = argparse.ArgumentParser(prog="start.py", description="Steam Workers: воркеры-исследователи на бесплатных моделях OpenRouter")
     sub = ap.add_subparsers(dest="cmd")
     s = sub.add_parser("serve"); s.add_argument("--no-open", action="store_true")
