@@ -42,7 +42,7 @@ def is_free(m):
 def api_key():
     k = keystore.get_key()
     if not k:
-        raise Refused("Ключ OpenRouter не найден. Залей его в сейф на странице лаунчера.")
+        raise Refused("Ключ OpenRouter не найден. Вставь его в поле «Ключ OpenRouter» (сейф) и сохрани.")
     return k
 
 

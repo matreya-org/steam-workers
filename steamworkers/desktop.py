@@ -18,7 +18,8 @@ class App:
     def __init__(self):
         self.root = tk.Tk()
         self.root.title("Steam Workers")
-        self.root.geometry("780x700")
+        self.root.geometry("780x740")
+        self.root.minsize(640, 600)
         self.q = queue.Queue()
         self.status = {}
         self.ack = tk.BooleanVar(value=False)
@@ -40,7 +41,7 @@ class App:
         self.key.pack(side="left", fill="x", expand=True)
         ttk.Button(row, text="Сохранить ключ", command=self.save_key).pack(side="left", padx=(8, 0))
         ttk.Label(f, text="Создай ключ на openrouter.ai/settings/keys с лимитом расходов не больше $0.5. Он хранится в системном хранилище.",
-                  foreground="gray").pack(anchor="w", padx=10)
+                  foreground="gray", wraplength=720, justify="left").pack(anchor="w", padx=10)
 
         ttk.Label(f, text="Состояние", font=("TkDefaultFont", 12, "bold")).pack(anchor="w", padx=10, pady=(12, 2))
         self.state_lbl = ttk.Label(f, text="…", justify="left", wraplength=720)
@@ -66,7 +67,7 @@ class App:
             ttk.Button(col, text=text, command=cmd).pack(fill="x", pady=1)
 
         ttk.Label(f, text="Журнал", font=("TkDefaultFont", 12, "bold")).pack(anchor="w", padx=10, pady=(12, 2))
-        self.log_box = scrolledtext.ScrolledText(f, height=8, state="disabled", wrap="word")
+        self.log_box = scrolledtext.ScrolledText(f, height=8, state="disabled", wrap="word", borderwidth=1, relief="solid")
         self.log_box.pack(fill="both", expand=True, **pad)
         ttk.Button(f, text="Выйти", command=self.root.destroy).pack(anchor="e", padx=10, pady=4)
 
