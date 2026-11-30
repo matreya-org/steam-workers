@@ -2,6 +2,7 @@
 Реестр: <данные>/workers/<имя>/worker.json. OpenCode и Claude Code лаунчера читают реестр при каждом запуске,
 Antigravity правится в ~/.gemini/config/mcp_config.json с резервной копией."""
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -35,7 +36,10 @@ def mcp_command(name):
 
 def mcp_env():
     """Процесс воркера получает настоящую домашнюю папку (читать ключ); агент IDE её не получает."""
-    return {"HOME": REAL_HOME, "USERPROFILE": REAL_HOME, "STEAMWORKERS_HOME": str(paths.DATA)}
+    env = {"HOME": REAL_HOME, "USERPROFILE": REAL_HOME, "STEAMWORKERS_HOME": str(paths.DATA)}
+    if os.environ.get("STEAMWORKERS_KEYSTORE"):
+        env["STEAMWORKERS_KEYSTORE"] = os.environ["STEAMWORKERS_KEYSTORE"]
+    return env
 
 
 def load(name):
