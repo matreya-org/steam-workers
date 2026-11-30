@@ -10,7 +10,7 @@ import sys
 import time
 
 from . import engine as E
-from . import paths
+from . import osutil, paths
 
 REAL_HOME = str(pathlib.Path.home())
 ANTIGRAVITY_CFG = pathlib.Path.home() / ".gemini" / "config" / "mcp_config.json"
@@ -31,12 +31,16 @@ def server_name(name):
 
 
 def mcp_command(name):
-    return [sys.executable, "-I", str(paths.START), "mcp", name]
+    return paths.self_cmd("mcp", name)
 
 
 def mcp_env():
     """Процесс воркера получает настоящую домашнюю папку (читать ключ); агент IDE её не получает."""
     env = {"HOME": REAL_HOME, "USERPROFILE": REAL_HOME, "STEAMWORKERS_HOME": str(paths.DATA)}
+    # то, без чего Windows, onefile-распаковка и Secret Service в Linux не работают
+    for k in ("SystemRoot", "TEMP", "TMP", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "PATH", "LANG"):
+        if os.environ.get(k):
+            env[k] = os.environ[k]
     if os.environ.get("STEAMWORKERS_KEYSTORE"):
         env["STEAMWORKERS_KEYSTORE"] = os.environ["STEAMWORKERS_KEYSTORE"]
     return env
@@ -116,6 +120,9 @@ def connect(name, targets):
     w = load(name)
     notes = []
     old, new = set(w.get("targets", [])), set(targets)
+    if "antigravity" in new and paths.FROZEN and osutil.unstable_location(sys.executable):
+        raise E.Refused("Программа запущена из временного места (" + sys.executable + "). Перенеси её в постоянную папку "
+                        "(macOS: /Applications) и запусти оттуда: путь попадает в настройки IDE.")
     if "antigravity" in new:
         notes.append("Antigravity: запись добавлена, копия до правки: " + _antigravity_update(add=name).name)
     elif "antigravity" in old:
@@ -136,3 +143,13 @@ def delete_worker(name):
     if d.exists() and not any(d.iterdir()):
         d.rmdir()
     return "Воркер удалён. Папка материалов осталась, если в ней были файлы: " + str(d)
+
+
+def repair():
+    """Переписывает записи воркеров в Antigravity под текущий путь программы (после переезда или обновления)."""
+    done = []
+    for n in list_workers():
+        if "antigravity" in load(n).get("targets", []):
+            _antigravity_update(add=n)
+            done.append(n)
+    return done

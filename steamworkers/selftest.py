@@ -57,13 +57,23 @@ def run():
     check("вопрос в запросе ограждён", "<question>q1</question>" in E_.make_prompt("q1", []))
     # хранилище ключа (файловое, во временной папке)
     check("хранилище: ключа нет", K.get_key() is None)
+    ok_rt, _where = K.roundtrip()
+    check("хранилище: проверка записи и чтения проходит", ok_rt)
     K.set_key("sk-or-v1-" + "b" * 40)
     check("хранилище: ключ записан и читается", K.get_key() == "sk-or-v1-" + "b" * 40)
     # воркеры
     WK.create_worker("test-reader", WK.ROLES["Читатель: отвечает только по материалам"], ["opencode", "claude"])
     check("воркер создан и виден", WK.list_workers() == ["test-reader"])
-    check("MCP-записи используют текущий Python и свой start.py",
-          WK.opencode_servers()["worker-test-reader"]["command"][0] == __import__("sys").executable)
+    check("MCP-запись совпадает с командой самозапуска",
+          WK.opencode_servers()["worker-test-reader"]["command"] == paths.self_cmd("mcp", "test-reader"))
+    fr = paths.FROZEN
+    paths.FROZEN = True
+    check("собранная версия: самозапуск без -I и без start.py", "-I" not in paths.self_cmd("mcp", "x") and all("start.py" not in a for a in paths.self_cmd("mcp", "x")))
+    paths.FROZEN = False
+    check("исходники: самозапуск через -I start.py", "-I" in paths.self_cmd("mcp", "x") and any(a.endswith("start.py") for a in paths.self_cmd("mcp", "x")))
+    paths.FROZEN = fr
+    check("страница лаунчера найдена", paths.UI.exists())
+    check("среда воркера содержит HOME и каталог данных", {"HOME", "STEAMWORKERS_HOME"} <= set(WK.mcp_env()))
     check("имя воркера проверяется", refuses(lambda: WK.create_worker("Bad Name", "r", [])))
     WK.delete_worker("test-reader")
     check("воркер удалён", WK.list_workers() == [])
@@ -75,6 +85,16 @@ def run():
         check("кандидаты терминала для %s есть" % plat, bool(cands) and all(isinstance(c, list) for c in cands))
     check("Windows: изолированная среда задаёт USERPROFILE и APPDATA",
           {"USERPROFILE", "APPDATA", "LOCALAPPDATA"} <= set(osutil.isolated_env("C:\\h", "win32")))
+    ce = osutil.clean_env({"_PYI_X": "1", "_MEIPASS2": "z", "LD_LIBRARY_PATH": "/tmp/pyi", "LD_LIBRARY_PATH_ORIG": "/usr/lib", "A": "b"})
+    check("чистая среда убирает служебные переменные PyInstaller и возвращает LD_LIBRARY_PATH",
+          "_PYI_X" not in ce and "_MEIPASS2" not in ce and ce["LD_LIBRARY_PATH"] == "/usr/lib" and ce["A"] == "b")
+    check("macOS: App Translocation считается нестабильным путём", osutil.unstable_location("/private/var/folders/x/AppTranslocation/y/d/App", "darwin")
+          and not osutil.unstable_location("/Applications/Steam Workers.app/Contents/MacOS/steam-workers", "darwin"))
+    check("Windows: временная папка считается нестабильным путём", osutil.unstable_location("C:\\Users\\u\\AppData\\Local\\Temp\\x.exe", "win32")
+          and not osutil.unstable_location("C:\\Program Files\\Steam Workers\\steam-workers.exe", "win32"))
+    check("скрипт терминала сбрасывает среду PyInstaller в собранной версии",
+          "PYINSTALLER_RESET_ENVIRONMENT" in osutil.script_text(["x"], "/tmp", "linux", frozen=True)
+          and "PYINSTALLER_RESET_ENVIRONMENT" not in osutil.script_text(["x"], "/tmp", "linux", frozen=False))
     check("Linux/macOS: изолированная среда задаёт HOME", osutil.isolated_env("/h", "linux")["HOME"] == "/h")
     # агенты: режим локальной LM Studio не получает ключ OpenRouter (если программы установлены)
     for kind in ("opencode-lms", "claude-lms"):

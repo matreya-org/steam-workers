@@ -11,6 +11,30 @@ class Missing(Exception):
     pass
 
 
+def clean_env(env=None):
+    """Окружение для дочерних программ без служебных переменных PyInstaller (иначе xdg-open, терминал и агент наследуют чужие библиотеки)."""
+    e = dict(os.environ if env is None else env)
+    for k in list(e):
+        if k.startswith("_PYI") or k == "_MEIPASS2":
+            e.pop(k)
+    if "LD_LIBRARY_PATH_ORIG" in e:
+        e["LD_LIBRARY_PATH"] = e.pop("LD_LIBRARY_PATH_ORIG")
+    elif getattr(sys, "frozen", False):
+        e.pop("LD_LIBRARY_PATH", None)
+    return e
+
+
+def unstable_location(path, platform=None):
+    """True, если программа запущена из места, которое исчезнет (macOS App Translocation, образ диска, временная папка Windows)."""
+    platform = platform or sys.platform
+    p = str(path)
+    if platform == "darwin":
+        return "/AppTranslocation/" in p or p.startswith("/Volumes/")
+    if platform.startswith("win"):
+        return "\\temp\\" in p.lower()
+    return False
+
+
 def open_url(url):
     webbrowser.open(url)
 
@@ -18,11 +42,11 @@ def open_url(url):
 def open_path(p):
     p = str(p)
     if sys.platform == "darwin":
-        subprocess.run(["open", p])
+        subprocess.run(["open", p], env=clean_env())
     elif sys.platform.startswith("win"):
         os.startfile(p)  # noqa: S606
     else:
-        subprocess.run(["xdg-open", p])
+        subprocess.run(["xdg-open", p], env=clean_env())
 
 
 def find_tool(names, extra=()):
@@ -70,12 +94,14 @@ def terminal_candidates(script, platform=None):
             ["kitty", "bash", s], ["alacritty", "-e", "bash", s], ["x-terminal-emulator", "-e", "bash", s], ["xterm", "-e", "bash", s]]
 
 
-def script_text(argv, cwd, platform=None):
+def script_text(argv, cwd, platform=None, frozen=False):
     platform = platform or sys.platform
     if platform.startswith("win"):
-        return "@echo off\r\ncd /d " + subprocess.list2cmdline([str(cwd)]) + "\r\n" + subprocess.list2cmdline(argv) + "\r\necho.\r\npause\r\n"
+        reset = "set PYINSTALLER_RESET_ENVIRONMENT=1\r\n" if frozen else ""
+        return "@echo off\r\n" + reset + "cd /d " + subprocess.list2cmdline([str(cwd)]) + "\r\n" + subprocess.list2cmdline(argv) + "\r\necho.\r\npause\r\n"
     import shlex
-    return "#!/bin/bash\nrm -- \"$0\"\ncd " + shlex.quote(str(cwd)) + "\n" + " ".join(shlex.quote(a) for a in argv) + "\n"
+    reset = "export PYINSTALLER_RESET_ENVIRONMENT=1\n" if frozen else ""
+    return "#!/bin/bash\nrm -- \"$0\"\n" + reset + "cd " + shlex.quote(str(cwd)) + "\n" + " ".join(shlex.quote(a) for a in argv) + "\n"
 
 
 def launch_terminal(argv, cwd, run_dir, tag, platform=None):
@@ -85,12 +111,12 @@ def launch_terminal(argv, cwd, run_dir, tag, platform=None):
     run_dir.mkdir(parents=True, exist_ok=True)
     ext = ".bat" if platform.startswith("win") else (".command" if platform == "darwin" else ".sh")
     f = run_dir / (tag + ext)
-    f.write_text(script_text(argv, cwd, platform), encoding="utf8", newline="")
+    f.write_text(script_text(argv, cwd, platform, frozen=bool(getattr(sys, "frozen", False))), encoding="utf8", newline="")
     if not platform.startswith("win"):
         f.chmod(0o755)
     for cmd in terminal_candidates(f, platform):
         if platform.startswith("linux") and shutil.which(cmd[0]) is None:
             continue
-        subprocess.Popen(cmd)
+        subprocess.Popen(cmd, env=clean_env())
         return f
     raise Missing("Не нашёлся терминал. Запусти вручную: " + subprocess.list2cmdline([str(a) for a in argv]))

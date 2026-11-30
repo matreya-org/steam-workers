@@ -99,7 +99,7 @@ def launch(kind, model, ack):
             raise E.Refused("Через OpenRouter допускаются только модели :free")
     agent_env(kind, model, key=None if kind.endswith("-lms") else "x")  # быстрая проверка, что программа найдена (ключ в конфиг не пишется)
     paths.SANDBOX.mkdir(parents=True, exist_ok=True)
-    argv = [sys.executable, "-I", str(paths.START), "exec-agent", kind, model, str(paths.SANDBOX)]
+    argv = paths.self_cmd("exec-agent", kind, model, str(paths.SANDBOX))
     osutil.launch_terminal(argv, paths.SANDBOX, paths.RUN, "%s-%d" % (kind, int(time.time())))
     return "Двигатель запущен в окне терминала. Работает в папке " + str(paths.SANDBOX)
 

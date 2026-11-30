@@ -12,12 +12,26 @@
 - **Стимпанк-лаунчер.** Локальная страница с манометрами расхода, лампами предохранителей и кнопками.
 
 ## Быстрый старт
-1. Нужен Python 3.9 или новее. Для агентов: [OpenCode](https://opencode.ai) и/или [Claude Code](https://claude.com/claude-code); для режима LM Studio: [LM Studio](https://lmstudio.ai).
+**Вариант 1: готовая программа (без Python).** Скачайте архив для своей системы со страницы [Releases](https://github.com/matreya-org/steam-workers/releases)
+(пока это предварительные сборки без подписи разработчика), распакуйте и запустите:
+- **macOS (Apple Silicon):** положите `Steam Workers.app` в папку «Программы» (не запускайте из «Загрузок»: путь попадает в настройки IDE). Первый запуск: двойной щелчок,
+  затем «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть». Сборки для Intel Mac пока нет.
+- **Windows:** запустите `steam-workers.exe` из распакованной папки. Если Windows SmartScreen предупредит, нажмите «Подробнее» → «Выполнить в любом случае».
+  Закрытие чёрного окна останавливает программу.
+- **Linux:** `tar xzf steam-workers-*.tar.gz && ./steam-workers/steam-workers`. Окно браузера откроется само.
+
+Проверить скачанное: сравните сумму из файла `SHA256SUMS` или выполните `gh attestation verify <файл> --repo matreya-org/steam-workers`.
+Без подписи разработчика программа не проходит автоматическую проверку операционной системы: скачивайте только со страницы Releases этого репозитория.
+
+**Вариант 2: из исходников.** Нужен Python 3.9 или новее: `python start.py`.
+
+**Дальше (оба варианта).**
+1. Для агентов нужны [OpenCode](https://opencode.ai) и/или [Claude Code](https://claude.com/claude-code); для режима LM Studio: [LM Studio](https://lmstudio.ai).
 2. Создайте ключ на https://openrouter.ai/settings/keys **с лимитом расходов не больше $0.5** (деньги на счёт класть не нужно).
-3. Запустите: `python start.py` (macOS: двойной щелчок по `start.command`, Windows: `start.bat`, Linux: `./start.sh`).
-4. В сейфе на странице вставьте ключ. Лучше поставить `pip install keyring`: тогда ключ хранится в системном хранилище
-   (Связка ключей macOS, Диспетчер учётных данных Windows, Secret Service в Linux). Без keyring на macOS используется `security`,
-   на Windows и Linux ключ лежит в файле `~/.steam-workers/key` с правами владельца: это слабее.
+3. В сейфе на странице вставьте ключ. В готовых программах `keyring` уже внутри: ключ хранится в системном хранилище
+   (Связка ключей macOS, Диспетчер учётных данных Windows, Secret Service в Linux). Если хранилище недоступно, ключ попадёт в файл `~/.steam-workers/key`
+   с правами владельца, и страница это сообщит. В варианте из исходников для системного хранилища поставьте `pip install keyring`.
+4. Если переносите программу в другую папку, выполните `steam-workers repair`: пути воркеров в настройках Antigravity перепишутся.
 
 Данные (состояние, отчёты, воркеры, материалы) лежат в `~/.steam-workers/` (переменная `STEAMWORKERS_HOME` меняет путь), в репозиторий ничего не пишется.
 
@@ -35,10 +49,12 @@
 
 ## Команды
 ```
-python start.py                      # страница-лаунчер
+python start.py                      # страница-лаунчер (в готовой программе: steam-workers без аргументов)
 python start.py ask "вопрос" [--worker имя] [--cross]
 python start.py status
 python start.py selftest             # без сети и без ключа
+python start.py repair               # переписать пути воркеров в Antigravity после переезда
+python start.py keycheck             # проверить запись и чтение ключа в хранилище
 ```
 
 ## Чем это не является

@@ -6,3 +6,7 @@ key
 state.json
 ledger.jsonl
 .DS_Store
+dist/
+build/
+release/
+*.spec

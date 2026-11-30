@@ -18,10 +18,10 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd")
     s = sub.add_parser("serve"); s.add_argument("--no-open", action="store_true")
     a = sub.add_parser("ask"); a.add_argument("question"); a.add_argument("--worker"); a.add_argument("--cross", action="store_true")
-    sub.add_parser("status"); sub.add_parser("selftest")
+    sub.add_parser("status"); sub.add_parser("selftest"); sub.add_parser("repair"); sub.add_parser("keycheck")
     m = sub.add_parser("mcp"); m.add_argument("name")
     e = sub.add_parser("exec-agent"); e.add_argument("kind"); e.add_argument("model"); e.add_argument("folder")
-    args = ap.parse_args(argv)
+    args = ap.parse_known_args(argv)[0]
     cmd = args.cmd or "serve"
     from . import engine as E
     try:
@@ -44,6 +44,15 @@ def main(argv=None):
         elif cmd == "selftest":
             from . import selftest
             sys.exit(0 if selftest.run() else 1)
+        elif cmd == "repair":
+            from . import workers as WK
+            done = WK.repair()
+            print("переписаны записи Antigravity для воркеров:", ", ".join(done) or "нет")
+        elif cmd == "keycheck":
+            from . import keystore
+            ok, name = keystore.roundtrip()
+            print("хранилище ключа:", name, "| запись и чтение:", "ok" if ok else "ОШИБКА")
+            sys.exit(0 if ok else 1)
         elif cmd == "mcp":
             from . import mcp_server
             mcp_server.run(args.name)

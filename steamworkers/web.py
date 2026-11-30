@@ -16,7 +16,7 @@ from . import workers as WK
 TOKEN = secrets.token_urlsafe(18)
 IDLE_LIMIT = 45 * 60
 last = {"t": time.time()}
-UI = paths.PKG / "ui" / "index.html"
+UI = paths.UI
 
 
 def friendly(e):

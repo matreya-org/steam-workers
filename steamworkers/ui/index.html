@@ -131,6 +131,7 @@ dialog{border:none;background:none;padding:0}
   <h1>Фабрика воркеров</h1>
   <div class="sub">Бюро паровых машин · бесплатные умы OpenRouter и LM Studio</div>
   <div class="rule"></div>
+  <div style="margin-top:14px"><button class="btn small red" id="quit">Выключить котёл</button></div>
 </header>
 
 <section class="plate" id="boiler">
@@ -272,6 +273,7 @@ $('#wcreate').onclick=async()=>{try{
   const j=await api('worker_create',{name:$('#wname').value,role_key:own?null:$('#wrole').value,role_text:own?$('#wroletext').value:'',targets:[...document.querySelectorAll('.wt:checked')].map(x=>x.value)});
   log(j.note,'ok');$('#wname').value='';refresh()}catch(e){}};
 $('#keybtn').onclick=async()=>{try{const j=await api('key',{key:$('#keyin').value});$('#keyin').value='';$('#keymsg').textContent=j.note;log('Ключ заперт в сейфе','ok');refresh()}catch(e){$('#keymsg').textContent=e.message}};
+$('#quit').onclick=async()=>{if(!confirm('Выключить программу? Окна агентов продолжат работать.'))return;try{await fetch('api/quit',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})}catch(e){}document.body.innerHTML='<main style="text-align:center;padding-top:20vh"><h1 style="font-family:Copperplate,Georgia,serif;color:#e0b457">Котёл остановлен</h1><p>Можно закрыть вкладку.</p></main>'};
 refresh().then(initCreate);setInterval(refresh,30000);
 log('Котёл растоплен. Мастерская открыта.');
 </script>

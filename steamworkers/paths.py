@@ -1,10 +1,21 @@
 """Пути. Код лежит в репозитории, данные пользователя (ключ-файл, состояние, отчёты, воркеры, материалы) в его домашней папке."""
 import os
 import pathlib
+import sys
 
 PKG = pathlib.Path(__file__).resolve().parent
 ROOT = PKG.parent
 START = ROOT / "start.py"
+FROZEN = bool(getattr(sys, "frozen", False))                       # собрано PyInstaller
+RES = pathlib.Path(getattr(sys, "_MEIPASS", ROOT))                  # где лежат данные пакета
+UI = RES / "steamworkers" / "ui" / "index.html"
+
+
+def self_cmd(*args):
+    """Команда, которой программа запускает саму себя (MCP-воркер, окно агента). В собранной версии флага -I нет."""
+    if FROZEN:
+        return [sys.executable] + list(args)
+    return [sys.executable, "-I", str(START)] + list(args)
 DATA = pathlib.Path(os.environ.get("STEAMWORKERS_HOME") or (pathlib.Path.home() / ".steam-workers"))
 STATE, LEDGER = DATA / "state.json", DATA / "ledger.jsonl"
 REPORTS, PUBLIC, JOBS, WORKERS = DATA / "reports", DATA / "public_materials", DATA / "jobs", DATA / "workers"
