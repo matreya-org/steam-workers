@@ -19,6 +19,8 @@ exe = sys.argv[1]
 home = tempfile.mkdtemp(prefix="sw-smoke-")
 env = dict(os.environ, STEAMWORKERS_HOME=home)
 env.pop("STEAMWORKERS_KEYSTORE", None)
+if os.environ.get("SMOKE_KEYSTORE"):      # локальная проверка без запроса доступа к Связке ключей
+    env["STEAMWORKERS_KEYSTORE"] = os.environ["SMOKE_KEYSTORE"]
 fails = []
 
 
