@@ -379,23 +379,19 @@ footer .links{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;margin
     </div>
   </div>
 
-  <table class="stat">
-    <caption><span class="ru">Что проверено (состояние на 30.11.2026, версия 0.1.0). CI — автоматическая проверка на GitHub.</span><span class="en">What has been verified (as of 2026-11-30, version 0.1.0). CI is the automated check on GitHub.</span></caption>
-    <thead><tr><th scope="col"><span class="ru">Система</span><span class="en">System</span></th><th scope="col"><span class="ru">Живые запуски</span><span class="en">Live runs</span></th><th scope="col"><span class="ru">Самопроверка и CI</span><span class="en">Self-test and CI</span></th></tr></thead>
-    <tbody>
-      <tr><th scope="row">macOS</th>
-        <td><span class="ok ru">Да, делал автор.</span><span class="ok en">Yes, done by the author.</span></td>
-        <td><span class="ru">Проверка CI на 30.11.2026 ещё стояла в очереди.</span><span class="en">The CI check was still queued on 2026-11-30.</span></td></tr>
-      <tr><th scope="row">Windows</th>
-        <td><span class="no ru">Не было.</span><span class="no en">None.</span></td>
-        <td><span class="ru">Самопроверка <code>python start.py selftest</code> и CI на 30.11.2026 прошли.</span><span class="en"><code>python start.py selftest</code> and CI passed on 2026-11-30.</span></td></tr>
-      <tr><th scope="row">Linux</th>
-        <td><span class="no ru">Не было.</span><span class="no en">None.</span></td>
-        <td><span class="ru">CI на Ubuntu на 30.11.2026 прошёл.</span><span class="en">CI on Ubuntu passed on 2026-11-30.</span></td></tr>
-    </tbody>
-  </table>
-  <p class="ru">Самопроверка идёт без сети и без ключа. Актуальные результаты проверок смотрите на <a href="https://github.com/matreya-org/steam-workers/actions">странице Actions</a>. Если что-то сломалось у вас, напишите в <a href="https://github.com/matreya-org/steam-workers/issues">Issues</a>.</p>
-  <p class="en">The self-test runs without network and without a key. See current check results on the <a href="https://github.com/matreya-org/steam-workers/actions">Actions page</a>. If something breaks for you, please open an <a href="https://github.com/matreya-org/steam-workers/issues">issue</a>.</p>
+  <h3><span class="ru">Что проверено (версия 0.1.0 готовится)</span><span class="en">What has been verified (version 0.1.0 is in preparation)</span></h3>
+  <ul>
+    <li class="ru">Живые запуски автор делал только на macOS. Готовые программы с настоящим ключом и агентом нигде не запускались вживую.</li>
+    <li class="ru">Windows и Linux собираются на GitHub, и собранный файл проходит автоматическую проверку: самопроверка, запись и чтение ключа, связь по MCP, веб-страница, остановка. Живых запусков там не было.</li>
+    <li class="ru">Версия для macOS (Apple Silicon) собрана и проверена на компьютере автора, но без настоящего ключа и агента. Автоматическая проверка macOS на GitHub нестабильна, её нельзя считать подтверждением.</li>
+    <li class="ru">Сейчас на Windows и Linux можно запустить только из исходников (<code>python start.py</code>). Перечисленные автоматические проверки относятся к готовым сборкам, которых в выпуске пока нет; вживую запуск из исходников там тоже не проверялся.</li>
+    <li class="en">The author ran the project live only on macOS. The ready-made programs have not been run live anywhere with a real key and agent.</li>
+    <li class="en">Windows and Linux builds are made on GitHub, and the built file passes an automated check: self-test, writing and reading the key, MCP handshake, web page, shutdown. There were no live runs there.</li>
+    <li class="en">The macOS build (Apple Silicon) was built and checked on the author's own computer, but without a real key and agent. The automated macOS check on GitHub is unstable and cannot be counted as confirmation.</li>
+    <li class="en">For now, Windows and Linux can only run from source (<code>python start.py</code>). The automated checks listed above apply to the ready-made builds, which are not in a release yet; running from source there has not been done live either.</li>
+  </ul>
+  <p class="ru">Текущие результаты автоматических проверок смотрите на <a href="https://github.com/matreya-org/steam-workers/actions">странице Actions</a>. Если что-то сломалось у вас, напишите в <a href="https://github.com/matreya-org/steam-workers/issues">Issues</a>.</p>
+  <p class="en">See the current results of the automated checks on the <a href="https://github.com/matreya-org/steam-workers/actions">Actions page</a>. If something breaks for you, please open an <a href="https://github.com/matreya-org/steam-workers/issues">issue</a>.</p>
 </section>
 
 <section class="plate" id="start" aria-labelledby="h-start">
@@ -403,50 +399,41 @@ footer .links{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;margin
   <ol class="steps">
     <li>
       <h3><span class="ru">Что понадобится</span><span class="en">What you need</span></h3>
-      <p class="ru">Python 3.9 или новее. Для агентов: <a href="https://opencode.ai">OpenCode</a> и/или <a href="https://claude.com/claude-code">Claude Code</a>. Достаточно одного из двух агентов. <a href="https://lmstudio.ai">LM Studio</a> нужна только для локального режима. Зависимости не нужны: <code>keyring</code> по желанию (шаг 4). Скачайте репозиторий (кнопка Code → Download ZIP на GitHub) или клонируйте:</p>
-      <p class="en">Python 3.9 or newer. For agents: <a href="https://opencode.ai">OpenCode</a> and/or <a href="https://claude.com/claude-code">Claude Code</a>. One of the two agents is enough. <a href="https://lmstudio.ai">LM Studio</a> is only needed for the local mode. No dependencies are required: <code>keyring</code> is optional (step 4). Download the repository (Code → Download ZIP on GitHub) or clone it:</p>
-      <div class="code" tabindex="0" role="region" aria-label="git clone"><pre>git clone https://github.com/matreya-org/steam-workers.git
-cd steam-workers</pre></div>
+      <p class="ru">Аккаунт на OpenRouter (для ключа, шаг 2). Python 3.9 или новее для запуска из исходников; git по желанию. Зависимостей нет, единственный необязательный пакет — <code>keyring</code> для системного хранилища ключа (шаг 3). Для агентов: <a href="https://opencode.ai">OpenCode</a> и/или <a href="https://claude.com/claude-code">Claude Code</a> (с плагином EGM), либо IDE Antigravity; хватит одного. <a href="https://lmstudio.ai">LM Studio</a> нужна только для локального режима. Команда <code>ask</code> из терминала (шаг 6) работает и без агента.</p>
+      <p class="en">An OpenRouter account (for the key, step 2). Python 3.9 or newer to run from source; git is optional. There are no dependencies; the only optional package is <code>keyring</code> for the system key store (step 3). For agents: <a href="https://opencode.ai">OpenCode</a> and/or <a href="https://claude.com/claude-code">Claude Code</a> (with the EGM plugin), or the Antigravity IDE; one is enough. <a href="https://lmstudio.ai">LM Studio</a> is only needed for the local mode. The <code>ask</code> command from a terminal (step 6) works without an agent too.</p>
     </li>
     <li>
       <h3><span class="ru">Создайте ключ OpenRouter с лимитом</span><span class="en">Create an OpenRouter key with a limit</span></h3>
-      <p class="ru">Откройте <a href="https://openrouter.ai/settings/keys">openrouter.ai/settings/keys</a> и создайте ключ <b>с лимитом расходов не больше $0.5</b>. По совету автора, класть деньги на счёт не нужно; у бесплатных моделей свои суточные лимиты запросов.</p>
-      <p class="en">Open <a href="https://openrouter.ai/settings/keys">openrouter.ai/settings/keys</a> and create a key <b>with a spend limit of at most $0.5</b>. The author advises not to put money on the account; free models have their own daily request limits.</p>
+      <p class="ru">Откройте <a href="https://openrouter.ai/settings/keys">openrouter.ai/settings/keys</a> и создайте ключ <b>с лимитом расходов не больше $0.5</b> (лимит задаётся в поле расходов при создании ключа; это страховка, если ключ утечёт или агент потратит лишнее). По совету автора, класть деньги на счёт не нужно; у бесплатных моделей свои суточные лимиты запросов.</p>
+      <p class="en">Open <a href="https://openrouter.ai/settings/keys">openrouter.ai/settings/keys</a> and create a key <b>with a spend limit of at most $0.5</b> (set the limit in the spend field when creating the key; it is insurance in case the key leaks or an agent overspends). The author advises not to put money on the account; free models have their own daily request limits.</p>
     </li>
     <li>
       <h3><span class="ru">Запустите лаунчер</span><span class="en">Start the launcher</span></h3>
-      <div class="os">
-        <div>
-          <h4>macOS</h4>
-          <p class="ru">Двойной щелчок по <code>start.command</code> или в терминале:</p><p class="en">Double-click <code>start.command</code>, or in a terminal:</p>
-          <div class="code" tabindex="0" role="region" aria-label="macOS"><pre>python start.py</pre></div>
-        </div>
-        <div>
-          <h4>Windows</h4>
-          <p class="ru">Двойной щелчок по <code>start.bat</code> или в командной строке:</p><p class="en">Double-click <code>start.bat</code>, or in a command prompt:</p>
-          <div class="code" tabindex="0" role="region" aria-label="Windows"><pre>python start.py</pre></div>
-        </div>
-        <div>
-          <h4>Linux</h4>
-          <p class="ru">В терминале:</p><p class="en">In a terminal:</p>
-          <div class="code" tabindex="0" role="region" aria-label="Linux"><pre>./start.sh</pre></div>
-        </div>
-      </div>
-      <p class="ru">Если скрипт не стартует, запустите <code>python start.py</code> напрямую (на macOS и Linux команда может называться <code>python3</code>). Лаунчер откроется как локальная страница в браузере. На Windows и Linux живые запуски не проверялись, см. таблицу в разделе «Безопасность».</p>
-      <p class="en">If a script does not start, run <code>python start.py</code> directly (on macOS and Linux the command may be called <code>python3</code>). The launcher opens as a local page in your browser. Live runs were not done on Windows and Linux; see the table in the Safety section.</p>
+      <p class="ru"><b>Пока: из исходников.</b> Получите код одним из двух способов. Через git: <code>git clone https://github.com/matreya-org/steam-workers.git</code>, затем <code>cd steam-workers</code>. Без git: на странице репозитория Code → Download ZIP, распакуйте архив и откройте терминал в распакованной папке (она может называться <code>steam-workers-main</code>).</p>
+      <p class="en"><b>For now: from source.</b> Get the code in one of two ways. With git: <code>git clone https://github.com/matreya-org/steam-workers.git</code>, then <code>cd steam-workers</code>. Without git: on the repository page use Code → Download ZIP, unpack the archive and open a terminal in the unpacked folder (it may be called <code>steam-workers-main</code>).</p>
+      <p class="ru">Сначала по желанию поставьте <code>keyring</code> (системное хранилище ключа), потом запускайте. Если вы вставите ключ до установки, он может оказаться в более слабом файле (см. шаг 4).</p>
+      <p class="en">First, optionally install <code>keyring</code> (the system key store), then start. If you paste the key before installing it, the key may end up in the weaker plain file (see step 4).</p>
+      <div class="code" tabindex="0" role="region" aria-label="run from source"><pre>python3 -m pip install keyring
+python3 start.py</pre></div>
+      <p class="ru">Если <code>python3</code> нет (обычно на Windows), пишите <code>python</code> или <code>py</code>. Окно терминала не закрывайте: в нём работает программа. Лаунчер откроется как локальная страница в браузере. Остановить программу можно кнопкой «Выключить котёл» на этой странице. Для быстрой проверки сначала можно выполнить <code>python3 start.py selftest</code>: она идёт без сети и без ключа.</p>
+      <p class="en">If <code>python3</code> is missing (usually on Windows), write <code>python</code> or <code>py</code>. Do not close the terminal window: the program runs in it. The launcher opens as a local page in your browser. You can stop the program with the "Выключить котёл" ("Shut down the boiler") button on that page. For a quick check you can first run <code>python3 start.py selftest</code>: it needs no network and no key.</p>
+      <p class="en">The launcher page is in Russian. Button names below are quoted as they appear, with a translation in brackets.</p>
+      <p class="ru"><b>Готовые программы без Python</b> (macOS на Apple Silicon, Windows, Linux) появятся на странице <a href="https://github.com/matreya-org/steam-workers/releases">Releases</a> вместе с выпуском 0.1.0. Пока выпуска нет, поэтому скачать их нельзя. Они будут без подписи разработчика: macOS и Windows предупредят при первом запуске. Сборки для Intel Mac нет.</p>
+      <p class="en"><b>Ready-made programs without Python</b> (macOS on Apple Silicon, Windows, Linux) will appear on the <a href="https://github.com/matreya-org/steam-workers/releases">Releases</a> page together with release 0.1.0. There is no release yet, so they cannot be downloaded now. They will not be signed by a developer: macOS and Windows will warn you on first launch. There is no build for Intel Mac.</p>
+      <p class="ru"><b>Когда выпуск появится.</b> Скачивайте только со страницы Releases этого репозитория и сверяйте сумму файла с <code>SHA256SUMS</code>: <code>shasum -a 256 файл</code> (macOS, Linux) или <code>Get-FileHash файл</code> (Windows PowerShell); либо <code>gh attestation verify</code>. Первый запуск. macOS (Apple Silicon: чип M1 или новее, проверить: меню Apple → Об этом Mac): положите приложение в «Программы», двойной щелчок, затем «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть». Windows: если SmartScreen предупредит, нажмите «Подробнее» → «Выполнить в любом случае». Linux: распакуйте архив и запустите файл программы.</p>
+      <p class="en"><b>Once the release exists.</b> Download only from the Releases page of this repository and compare the file checksum with <code>SHA256SUMS</code>: <code>shasum -a 256 file</code> (macOS, Linux) or <code>Get-FileHash file</code> (Windows PowerShell); or run <code>gh attestation verify</code>. First launch. macOS (Apple Silicon: M1 chip or newer; check: Apple menu → About This Mac): put the app in Applications, double-click it, then System Settings → Privacy &amp; Security → "Open Anyway". Windows: if SmartScreen warns you, click "More info" → "Run anyway". Linux: unpack the archive and run the program file.</p>
     </li>
     <li>
       <h3><span class="ru">Положите ключ в сейф</span><span class="en">Put the key in the vault</span></h3>
-      <p class="ru">На странице лаунчера вставьте ключ в поле «Сейф для ключа» (это хранилище ключа). Лучше сначала поставить <code>keyring</code>: тогда ключ хранится в системном хранилище (Связка ключей macOS, Диспетчер учётных данных Windows, Secret Service в Linux).</p>
-      <p class="en">Paste the key into the "Сейф для ключа" ("key vault") field on the launcher page. It is better to install <code>keyring</code> first: then the key lives in the system store (macOS Keychain, Windows Credential Manager, Secret Service on Linux).</p>
-      <div class="code" tabindex="0" role="region" aria-label="pip install keyring"><pre>pip install keyring</pre></div>
-      <p class="ru">Без <code>keyring</code> на macOS используется <code>security</code>, а на Windows и Linux ключ лежит в файле <code>~/.steam-workers/key</code> с правами владельца. Это слабее: файл может прочитать любая программа, запущенная от вашего пользователя.</p>
-      <p class="en">Without <code>keyring</code>, macOS uses <code>security</code>, and on Windows and Linux the key is stored in the file <code>~/.steam-workers/key</code> with owner-only permissions. That is weaker: any program running as your user can read the file.</p>
+      <p class="ru">На странице лаунчера вставьте ключ в поле «Сейф для ключа» (это хранилище ключа). Ключ хранится в системном хранилище (Связка ключей macOS, Диспетчер учётных данных Windows, Secret Service в Linux). В готовой программе пакет <code>keyring</code> уже внутри.</p>
+      <p class="en">Paste the key into the "Сейф для ключа" ("Key vault") field on the launcher page. The key is kept in the system store (macOS Keychain, Windows Credential Manager, Secret Service on Linux). The ready-made program already contains the <code>keyring</code> package.</p>
+      <p class="ru">Если системное хранилище недоступно, ключ окажется в файле <code>~/.steam-workers/key</code> с правами владельца, и страница лаунчера об этом сообщит. Это слабее: файл может прочитать любая программа, запущенная от вашего пользователя.</p>
+      <p class="en">If the system store is unavailable, the key ends up in the file <code>~/.steam-workers/key</code> with owner-only permissions, and the launcher page tells you so. That is weaker: any program running as your user can read the file.</p>
     </li>
     <li>
       <h3><span class="ru">Создайте воркера и подключите его к IDE</span><span class="en">Create a worker and connect it to your IDE</span></h3>
       <p class="ru">Воркеров из коробки нет: первого создаёте вы. В лаунчере откройте «Мастерскую воркеров», введите имя (например <code>docs-reader</code>), выберите роль (например «Читатель: отвечает только по материалам») и отметьте, куда подключить: OpenCode, Claude Code + EGM или Antigravity. Нажмите «Отлить воркера». Затем кнопкой «Материалы» откройте его папку и положите туда свои публичные тексты (файлы <code>.md</code> и <code>.txt</code>). В выбранной IDE появится инструмент <code>ask_docs_reader</code>; если не появился, нажмите «Переподключить».</p>
-      <p class="en">There are no ready-made workers: you create the first one. In the launcher open the worker workshop ("Мастерская воркеров"), enter a name (for example <code>docs-reader</code>), pick a role (for example "Reader: answers only from the materials") and tick where to connect it: OpenCode, Claude Code + EGM or Antigravity. Press the "Отлить воркера" button. Then use the "Материалы" button to open its folder and put your public texts there (<code>.md</code> and <code>.txt</code> files). The tool <code>ask_docs_reader</code> appears in the chosen IDE; if it does not, press "Переподключить".</p>
+      <p class="en">There are no ready-made workers: you create the first one. In the launcher open the worker workshop ("Мастерская воркеров", "Worker workshop"), enter a name (for example <code>docs-reader</code>), pick a role (for example "Reader: answers only from the materials") and tick where to connect it: OpenCode, Claude Code + EGM or Antigravity. Press the "Отлить воркера" ("Cast the worker") button. Then use the "Материалы" ("Materials") button to open its folder and put your public texts there (<code>.md</code> and <code>.txt</code> files). The tool <code>ask_docs_reader</code> appears in the chosen IDE; if it does not, press "Переподключить" ("Reconnect").</p>
       <p class="ru">Файл <code>blocklist.txt</code> в папке данных (<code>~/.steam-workers/</code>) необязателен: по одному слову в строке, эти слова воркер не пропустит в вопрос; строки с <code>#</code> игнорируются.</p>
       <p class="en">The <code>blocklist.txt</code> file in the data folder (<code>~/.steam-workers/</code>) is optional: one word per line, the worker will refuse a question that contains them; lines starting with <code>#</code> are ignored.</p>
     </li>
@@ -454,9 +441,11 @@ cd steam-workers</pre></div>
       <h3><span class="ru">Другие команды</span><span class="en">Other commands</span></h3>
       <div class="code" tabindex="0" role="region" aria-label="commands"><pre>python start.py ask "question" [--worker NAME] [--cross]
 python start.py status
-python start.py selftest</pre></div>
-      <p class="ru"><code>ask</code> задаёт вопрос воркеру, <code>--worker</code> выбирает воркера, <code>--cross</code> просит вторую модель перепроверить ответ. <code>selftest</code> работает без сети и без ключа: это быстрый способ проверить, что программа запускается на вашей системе.</p>
-      <p class="en"><code>ask</code> asks a worker a question, <code>--worker</code> picks the worker and <code>--cross</code> asks a second model to double-check. <code>selftest</code> needs no network and no key: it is a quick way to check that the program runs on your system.</p>
+python start.py selftest
+python start.py repair
+python start.py keycheck</pre></div>
+      <p class="ru"><code>ask</code> задаёт вопрос воркеру, <code>--worker</code> выбирает воркера, <code>--cross</code> просит вторую модель перепроверить ответ. <code>selftest</code> работает без сети и без ключа: это быстрый способ проверить, что программа запускается на вашей системе. <code>keycheck</code> проверяет, что ключ записывается в хранилище и читается обратно. <code>repair</code> переписывает пути воркеров в настройках Antigravity, если вы перенесли программу в другую папку. В готовой программе вместо <code>python start.py</code> пишут <code>steam-workers</code>.</p>
+      <p class="en"><code>ask</code> asks a worker a question, <code>--worker</code> picks the worker and <code>--cross</code> asks a second model to double-check. <code>selftest</code> needs no network and no key: it is a quick way to check that the program runs on your system. <code>keycheck</code> checks that the key can be written to the key store and read back. <code>repair</code> rewrites the worker paths in the Antigravity settings if you moved the program to another folder. In the ready-made program, write <code>steam-workers</code> instead of <code>python start.py</code>.</p>
     </li>
   </ol>
 </section>
@@ -495,8 +484,8 @@ python start.py selftest</pre></div>
   <details>
     <summary><span class="ru">Заработает ли на Windows и Linux?</span><span class="en">Will it work on Windows and Linux?</span></summary>
     <div>
-      <p class="ru">Наверняка это неизвестно. Живые запуски делались только на macOS. Для Windows и Linux есть самопроверка <code>python start.py selftest</code> и проверки на GitHub, но реальных запусков там не было. Если споткнётесь, напишите в Issues.</p>
-      <p class="en">That is not known for sure. Live runs were done only on macOS. Windows and Linux have the <code>python start.py selftest</code> self-test and GitHub checks, but no live runs. If you hit a problem, please open an issue.</p>
+      <p class="ru">Наверняка это неизвестно. Автор проверял проект вживую только на macOS. Сейчас на Windows и Linux доступен только запуск из исходников, и живых запусков там не было. Автоматические проверки на GitHub относятся к готовым сборкам, которых пока нет в выпуске. Если споткнётесь, напишите в Issues.</p>
+      <p class="en">That is not known for sure. The author ran the project live only on macOS. For now, Windows and Linux can only run from source, and there were no live runs there. The automated GitHub checks apply to ready-made builds that are not in a release yet. If you hit a problem, please open an issue.</p>
     </div>
   </details>
   <details>
