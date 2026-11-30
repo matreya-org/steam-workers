@@ -1,0 +1,88 @@
+"""Самопроверка без сети и без ключа. Работает на macOS, Windows и Linux; её же запускает CI."""
+import json
+import os
+import pathlib
+import tempfile
+
+from . import engine as E
+from . import osutil
+
+_results = []
+
+
+def check(name, cond):
+    print(("ok   " if cond else "FAIL ") + name)
+    _results.append(bool(cond))
+
+
+def refuses(fn):
+    try:
+        fn()
+        return False
+    except E.Refused:
+        return True
+
+
+def run():
+    tmp = tempfile.mkdtemp(prefix="steamworkers-test-")
+    os.environ["STEAMWORKERS_HOME"] = tmp
+    os.environ["STEAMWORKERS_KEYSTORE"] = "file"
+    import importlib
+    from . import paths
+    importlib.reload(paths)
+    from . import keystore as K, workers as WK, agents as A
+    E_ = E
+
+    # охраны
+    check("ключ API в вопросе отклоняется", refuses(lambda: E_.guard_text("мой ключ sk-or-v1-" + "a" * 40, "вопрос", False)))
+    check("email в вопросе отклоняется", refuses(lambda: E_.guard_text("a.b@example.com", "вопрос", False)))
+    check("email в публичном материале допустим", not refuses(lambda: E_.guard_text("support@example.com", "материал", True)))
+    check("номер карты отклоняется", refuses(lambda: E_.guard_text("карта 4111 1111 1111 1111", "вопрос", False)))
+    check("метка времени не принимается за карту", not E_.luhn_card("reset 1700000000000"))
+    paths.ensure()
+    (paths.BLOCKLIST).write_text("секретное-слово\n", encoding="utf8")
+    check("слово из blocklist отклоняется", refuses(lambda: E_.guard_text("тут секретное-слово есть", "вопрос", False)))
+    check("материал вне public_materials отклоняется", refuses(lambda: E_.load_materials([str(pathlib.Path(tmp) / "state.json")])))
+    check("путь через .. отклоняется", refuses(lambda: E_.load_materials(["../state.json"])))
+    # разбор ответов и цепочка
+    check("JSON в обёртке разбирается", E_.parse('текст ```json\n{"answer":"x","claims":[]}\n``` хвост') is not None)
+    check("оборванный JSON отвергается", E_.parse('{"answer": "x", "claims": [') is None)
+    check("платная модель не считается бесплатной", not E_.is_free("anthropic/claude-opus"))
+    fake = [{"id": "a/x:free", "context_length": 5, "architecture": {"output_modalities": ["text"]}},
+            {"id": "b/lyria:free", "context_length": 9, "architecture": {"output_modalities": ["text"]}},
+            {"id": "c/y:free", "context_length": 9, "architecture": {"output_modalities": ["audio"]}},
+            {"id": "d/z", "context_length": 9}, {"id": "openrouter/free", "context_length": 1}]
+    check("цепочка: только текстовые :free, роутер в конце", E_.build_chain(fake, {"cooldown": {}}) == ["a/x:free", "openrouter/free"])
+    check("модель на паузе пропускается", E_.build_chain(fake, {"cooldown": {"a/x:free": E_.now().timestamp() + 100}}) == ["openrouter/free"])
+    check("вопрос в запросе ограждён", "<question>q1</question>" in E_.make_prompt("q1", []))
+    # хранилище ключа (файловое, во временной папке)
+    check("хранилище: ключа нет", K.get_key() is None)
+    K.set_key("sk-or-v1-" + "b" * 40)
+    check("хранилище: ключ записан и читается", K.get_key() == "sk-or-v1-" + "b" * 40)
+    # воркеры
+    WK.create_worker("test-reader", WK.ROLES["Читатель: отвечает только по материалам"], ["opencode", "claude"])
+    check("воркер создан и виден", WK.list_workers() == ["test-reader"])
+    check("MCP-записи используют текущий Python и свой start.py",
+          WK.opencode_servers()["worker-test-reader"]["command"][0] == __import__("sys").executable)
+    check("имя воркера проверяется", refuses(lambda: WK.create_worker("Bad Name", "r", [])))
+    WK.delete_worker("test-reader")
+    check("воркер удалён", WK.list_workers() == [])
+    # ОС-зависимые части: чистые функции, проверяются для всех трёх ОС
+    for plat, ext in (("darwin", ".command"), ("win32", ".bat"), ("linux", ".sh")):
+        sc = osutil.script_text(["python", "x y.py", "--a"], "/tmp/дир с пробелом", plat)
+        check("скрипт терминала для %s собирается" % plat, "x y.py" in sc and ("pause" in sc if plat == "win32" else "bash" in sc))
+        cands = osutil.terminal_candidates("/tmp/s" + ext, plat)
+        check("кандидаты терминала для %s есть" % plat, bool(cands) and all(isinstance(c, list) for c in cands))
+    check("Windows: изолированная среда задаёт USERPROFILE и APPDATA",
+          {"USERPROFILE", "APPDATA", "LOCALAPPDATA"} <= set(osutil.isolated_env("C:\\h", "win32")))
+    check("Linux/macOS: изолированная среда задаёт HOME", osutil.isolated_env("/h", "linux")["HOME"] == "/h")
+    # агенты: режим локальной LM Studio не получает ключ OpenRouter (если программы установлены)
+    for kind in ("opencode-lms", "claude-lms"):
+        try:
+            env, args = A.agent_env(kind, "some-local-model")
+            check(kind + ": ключ OpenRouter не передаётся", "OPENROUTER_API_KEY" not in env and env.get("ANTHROPIC_AUTH_TOKEN", "lmstudio") == "lmstudio")
+        except osutil.Missing:
+            print("skip %s: программа не установлена" % kind)
+    n_ok = sum(_results)
+    print("%d из %d проверок" % (n_ok, len(_results)))
+    return all(_results)
