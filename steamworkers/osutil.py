@@ -64,15 +64,51 @@ def opencode_bin():
     return find_tool(["opencode", "opencode-cli"], ["/Applications/OpenCode.app/Contents/Resources/opencode-cli"])
 
 
+def opencode_desktop_bin():
+    """Десктопное приложение OpenCode (не консольная версия). Путь можно задать переменной OPENCODE_DESKTOP_PATH."""
+    p = os.environ.get("OPENCODE_DESKTOP_PATH")
+    if p and os.path.exists(p):
+        return p
+    home = pathlib.Path.home()
+    local = os.environ.get("LOCALAPPDATA", "")
+    prog = os.environ.get("ProgramFiles", "")
+    return find_tool([], ["/Applications/OpenCode.app/Contents/MacOS/OpenCode", home / "Applications" / "OpenCode.app" / "Contents" / "MacOS" / "OpenCode",
+                          os.path.join(local, "Programs", "OpenCode", "OpenCode.exe"), os.path.join(prog, "OpenCode", "OpenCode.exe"),
+                          "/opt/OpenCode/opencode-desktop", "/usr/bin/opencode-desktop"])
+
+
+def desktop_running(exe, platform=None):
+    """Запущено ли уже десктопное приложение: второй экземпляр отдал бы управление первому и проигнорировал нашу изолированную среду."""
+    platform = platform or sys.platform
+    if platform.startswith("win"):
+        r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq " + os.path.basename(exe)], capture_output=True, text=True)
+        return os.path.basename(exe).lower() in r.stdout.lower()
+    return subprocess.run(["pgrep", "-f", str(exe)], capture_output=True).returncode == 0
+
+
+def spawn_detached(args, env, cwd):
+    """Запускает графическую программу отдельно от нас, без терминала. Ключ передаётся только в среде процесса."""
+    kw = dict(env=env, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if sys.platform.startswith("win"):
+        kw["creationflags"] = 0x00000008 | 0x00000200      # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    else:
+        kw["start_new_session"] = True
+    return subprocess.Popen(args, **kw)
+
+
 def claude_bin():
     return find_tool(["claude"], [pathlib.Path.home() / ".local" / "bin" / "claude"])
 
 
-def isolated_env(home, platform=None):
+def isolated_env(home, platform=None, gui=False):
     """Минимальное окружение для агента с чужой HOME: личные файлы конфигурации пользователя не подхватываются."""
     platform = platform or sys.platform
     env = {"PATH": os.environ.get("PATH", ""), "LANG": os.environ.get("LANG", "en_US.UTF-8"),
            "TERM": os.environ.get("TERM", "xterm-256color"), "HOME": str(home)}
+    if gui and platform.startswith("linux"):
+        for k in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"):
+            if os.environ.get(k):
+                env[k] = os.environ[k]
     if platform.startswith("win"):
         env.update(USERPROFILE=str(home), APPDATA=str(pathlib.Path(home) / "AppData" / "Roaming"),
                    LOCALAPPDATA=str(pathlib.Path(home) / "AppData" / "Local"))

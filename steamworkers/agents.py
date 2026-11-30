@@ -33,13 +33,13 @@ def lms_models():
         return None
 
 
-def agent_env(kind, model, key=None):
+def agent_env(kind, model, key=None, desktop=False):
     """Окружение и команда агента. Возвращает (env, args)."""
     local = kind.endswith("-lms")
     paths.ensure()
-    env = osutil.isolated_env(paths.AGENT_HOME)
+    env = osutil.isolated_env(paths.AGENT_HOME, gui=desktop)
     if kind.split("-")[0] == "opencode":
-        exe = osutil.opencode_bin()
+        exe = osutil.opencode_desktop_bin() if desktop else osutil.opencode_bin()
         if not exe:
             raise osutil.Missing("OpenCode не найден. Установи: https://opencode.ai")
         cfg = paths.OC_CONFIG / "opencode"
@@ -58,7 +58,7 @@ def agent_env(kind, model, key=None):
                    XDG_CACHE_HOME=str(paths.OC_DATA), OPENCODE_DISABLE_CLAUDE_CODE="1", OPENCODE_DISABLE_AUTOUPDATE="1")
         if not local:
             env["OPENROUTER_API_KEY"] = key or E.api_key()
-        return env, [exe, "--standalone"]
+        return env, ([exe] if desktop else [exe, "--standalone"])
     exe = osutil.claude_bin()
     if not exe:
         raise osutil.Missing("Claude Code не найден. Установи: https://claude.com/claude-code")
@@ -98,8 +98,10 @@ def launch(kind, model, ack):
             raise E.Refused("У ключа лимит расходов не ниже $%s: агент видит ключ в окружении. Поставь лимит на openrouter.ai/settings/keys и залей ключ заново." % MAX_AGENT_KEY_LIMIT)
         if not model.endswith(":free"):
             raise E.Refused("Через OpenRouter допускаются только модели :free")
-    agent_env(kind, model, key=None if kind.endswith("-lms") else "x")  # быстрая проверка, что программа найдена (ключ в конфиг не пишется)
     paths.SANDBOX.mkdir(parents=True, exist_ok=True)
+    if kind.split("-")[0] == "opencode" and osutil.opencode_desktop_bin():
+        return launch_desktop(kind, model)
+    agent_env(kind, model, key=None if kind.endswith("-lms") else "x")  # быстрая проверка, что программа найдена (ключ в конфиг не пишется)
     argv = paths.self_cmd("exec-agent", kind, model, str(paths.SANDBOX))
     extra = {"STEAMWORKERS_HOME": str(paths.DATA)}          # окно терминала не наследует среду страницы
     if os.environ.get("STEAMWORKERS_KEYSTORE"):
@@ -137,3 +139,24 @@ def exec_agent(kind, model, folder):
             print("\n!!! РАСХОД КРЕДИТОВ КЛЮЧА: %.6f. Лаунчер остановлен до разбора." % (used - st["usage_baseline"]))
             return
     print("\nРасход кредитов за сессию: 0. Можно закрыть окно." if key else "\nГотово. Можно закрыть окно.")
+
+
+DESKTOP = []
+
+
+def launch_desktop(kind, model):
+    """Открывает десктопное приложение OpenCode с изолированной средой, бесплатной моделью и воркерами. Окна терминала нет."""
+    exe = osutil.opencode_desktop_bin()
+    if osutil.desktop_running(exe):
+        raise E.Refused("OpenCode уже запущен. Закрой его полностью (Cmd+Q) и нажми снова: иначе второй запуск отдаст управление первому "
+                        "и наши настройки, ключ и воркеры не подхватятся.")
+    local = kind.endswith("-lms")
+    key = None if local else E.api_key()
+    if key:
+        st = E.load_state()
+        if st["usage_baseline"] is None:
+            st["usage_baseline"] = E.call(key, "/key")["data"].get("usage") or 0.0
+            E.save_state(st)
+    env, args = agent_env(kind, model, key, desktop=True)
+    DESKTOP.append(osutil.spawn_detached(args + [str(paths.SANDBOX)], env, paths.SANDBOX))
+    return ("OpenCode (десктоп) запущен: модель %s, папка %s. Расход ключа сверяется при каждом обновлении страницы." % (model, paths.SANDBOX))

@@ -232,8 +232,8 @@ async function refresh(){
   renderWorkers();
 }
 /* двигатели */
-const ENG=[['opencode','OpenCode · OpenRouter','Бесплатные модели облака',false],['claude','Claude Code + EGM · OpenRouter','Плагин EGM на бесплатной модели',false],
-           ['opencode-lms','OpenCode · LM Studio','Локальная машина, наружу ничего',true],['claude-lms','Claude Code + EGM · LM Studio','Локальная машина, наружу ничего',true]];
+const ENG=[['opencode','OpenCode Desktop · OpenRouter','Десктопное приложение, бесплатные модели облака',false],['claude','Claude Code + EGM · OpenRouter','Плагин EGM на бесплатной модели',false],
+           ['opencode-lms','OpenCode Desktop · LM Studio','Десктопное приложение, локальная машина',true],['claude-lms','Claude Code + EGM · LM Studio','Локальная машина, наружу ничего',true]];
 $('#engines').innerHTML=ENG.map(([k,t,s,l])=>`<div class="engine ${l?'local':''}">${cogSVG}<h3>${t}</h3><small>${s}</small>
   <div class="row"><div><select id="m_${k}"><option>— выбери модель —</option></select></div><button class="btn small" data-load="${k}">Загрузить список</button></div>
   <div style="margin-top:12px"><button class="btn" data-go="${k}">Запустить двигатель</button></div></div>`).join('');

@@ -108,6 +108,19 @@ def run():
             check(kind + ": ключ OpenRouter не передаётся", "OPENROUTER_API_KEY" not in env and env.get("ANTHROPIC_AUTH_TOKEN", "lmstudio") == "lmstudio")
         except osutil.Missing:
             print("skip %s: программа не установлена" % kind)
+    # десктопный OpenCode: подменяем поиск программы, чтобы проверить сборку окружения и команды без запуска приложения
+    real = osutil.opencode_desktop_bin
+    osutil.opencode_desktop_bin = lambda: "/x/OpenCode"
+    try:
+        env, args = A.agent_env("opencode-lms", "m1", desktop=True)
+        check("десктопный OpenCode: команда без --standalone, среда изолирована",
+              args == ["/x/OpenCode"] and env["HOME"] == str(paths.AGENT_HOME) and env["OPENCODE_DISABLE_CLAUDE_CODE"] == "1" and "OPENROUTER_API_KEY" not in env)
+        osutil.opencode_desktop_bin = lambda: None
+        check("без десктопного OpenCode выбирается консольный (запуск не падает на поиске)", osutil.opencode_desktop_bin() is None)
+    finally:
+        osutil.opencode_desktop_bin = real
+    check("Linux: графическая среда передаётся только для приложений с окном",
+          "DISPLAY" not in osutil.isolated_env("/h", "linux", gui=False) or not os.environ.get("DISPLAY"))
     n_ok = sum(_results)
     print("%d из %d проверок" % (n_ok, len(_results)))
     return all(_results)

@@ -41,6 +41,11 @@ def status():
             d = E.call(k, "/key")["data"]
             out.update(key=True, label=d.get("label"), key_limit=d.get("limit"), key_usage=d.get("usage"),
                        free=d.get("free_model_daily_requests"))
+            base = st["usage_baseline"]
+            if base is not None and (d.get("usage") or 0.0) - base > 1e-9 and not st["halt"]:   # расход ключа вырос: предохранитель
+                st["halt"] = True
+                E.save_state(st)
+                out["halt"] = True
         except Exception as e:
             out.update(key=True, net_error=friendly(e))
     return out
