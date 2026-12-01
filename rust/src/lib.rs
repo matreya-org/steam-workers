@@ -32,6 +32,8 @@ enum Cmd {
     Launch { target: String },
     /// Запустить только роутер (для проверки): печатает порт и токен и работает до Ctrl-C
     Router,
+    /// Проверка сети по шагам (адрес, соединение, HTTPS) с полной цепочкой причин ошибок
+    NetTest { #[arg(default_value = "openrouter.ai")] host: String },
     /// Войти через OpenRouter: печатает строку `AUTH_URL <адрес>` для браузера, ждёт ответа, сохраняет ключ и печатает `OK ...`
     SignIn,
     /// Состояние ключа, лимитов и цепочки моделей
@@ -88,6 +90,38 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             let r = launch::start_router(key).await?;
             println!("{}", serde_json::json!({"port": r.port, "token": r.token}));
             tokio::signal::ctrl_c().await?;
+            Ok(())
+        }
+        Some(Cmd::NetTest { host }) => {
+            use std::net::ToSocketAddrs;
+            println!("1. поиск адреса {}:443", host);
+            let addrs: Vec<_> = match format!("{}:443", host).to_socket_addrs() {
+                Ok(a) => a.collect(),
+                Err(e) => {
+                    println!("   НЕТ: {}", e);
+                    return Ok(());
+                }
+            };
+            println!("   адреса: {:?}", addrs);
+            for a in addrs.iter().take(4) {
+                let t0 = std::time::Instant::now();
+                match std::net::TcpStream::connect_timeout(a, std::time::Duration::from_secs(6)) {
+                    Ok(_) => println!("2. соединение с {}: OK за {} мс", a, t0.elapsed().as_millis()),
+                    Err(e) => println!("2. соединение с {}: НЕТ: {}", a, e),
+                }
+            }
+            println!("3. HTTPS GET https://{}/api/v1/models", host);
+            match openrouter::client().get(format!("https://{}/api/v1/models", host)).send().await {
+                Ok(r) => println!("   OK: HTTP {}", r.status().as_u16()),
+                Err(e) => {
+                    println!("   НЕТ: {}", e);
+                    let mut s: Option<&dyn std::error::Error> = std::error::Error::source(&e);
+                    while let Some(x) = s {
+                        println!("   причина: {}", x);
+                        s = x.source();
+                    }
+                }
+            }
             Ok(())
         }
         Some(Cmd::SignIn) => {

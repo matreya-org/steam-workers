@@ -107,7 +107,13 @@ pub async fn sign_in(open: impl FnOnce(String) + Send, api_base: &str, auth_base
                 break;
             }
             Err(e) => {
-                last = format!("{} (причина: {:?})", e, std::error::Error::source(&e).map(|s| s.to_string()));
+                let mut chain = String::new();
+                let mut s: Option<&dyn std::error::Error> = std::error::Error::source(&e);
+                while let Some(x) = s {
+                    chain.push_str(&format!(" <- {}", x));
+                    s = x.source();
+                }
+                last = format!("{}{}", e, chain);
                 tokio::time::sleep(Duration::from_millis(1500 * (i + 1))).await;
             }
         }
