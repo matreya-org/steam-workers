@@ -77,9 +77,20 @@ pub async fn ask_worker(name: &str, question: &str, cross: bool) -> anyhow::Resu
 }
 
 // ---------- как программа запускает сама себя ----------
+/// Консольная программа, которая умеет говорить по stdio: у оконной (двойной щелчок) её либо нет, либо она скрыта.
+pub fn console_exe() -> std::path::PathBuf {
+    let me = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("steam-workers"));
+    let stem = me.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if stem == "steam-workers" {
+        return me;
+    }
+    let ext = me.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let sib = me.with_file_name(format!("steam-workers{}", ext));
+    if sib.is_file() { sib } else { me }
+}
+
 pub fn mcp_command(name: &str) -> Vec<String> {
-    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "steam-workers".into());
-    vec![exe, "mcp".into(), name.into()]
+    vec![console_exe().display().to_string(), "mcp".into(), name.into()]
 }
 
 /// Процесс воркера получает настоящую домашнюю папку (читать ключ); агент программы для кода её не получает.

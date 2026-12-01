@@ -11,3 +11,5 @@ build/
 release/
 *.spec
 .venv-build/
+.venv-build312/
+dist-rust/

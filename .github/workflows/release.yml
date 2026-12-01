@@ -1,0 +1,82 @@
+name: release
+# Сборка готовых программ на Rust для Windows, macOS (универсальная: Apple Silicon и Intel) и Linux.
+# Запускается вручную (файлы появятся только как артефакты) или по тегу версии (тогда ещё и черновик релиза).
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Linux build and window test dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config xvfb libgl1-mesa-dri libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+      - name: Build and package
+        run: python packaging/package_rust.py
+      - name: Smoke test (version, worker, MCP over stdio)
+        shell: bash
+        run: python packaging/smoke_rust.py "$(cat release/EXE_PATH.txt)"
+      - name: Smoke test the window starts (does not block the build)
+        continue-on-error: true
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a python packaging/smoke_rust.py "$(cat release/EXE_PATH.txt)" "$(cat release/GUI_EXE_PATH.txt)"
+          else
+            python packaging/smoke_rust.py "$(cat release/EXE_PATH.txt)" "$(cat release/GUI_EXE_PATH.txt)"
+          fi
+      - name: Show list of built files
+        shell: bash
+        run: ls -la release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: steam-workers-${{ matrix.os }}
+          path: |
+            release/steam-workers-*
+          if-no-files-found: error
+
+  release:
+    # Только для тега версии. Черновик релиза: владелец смотрит файлы и публикует сам.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-22.04
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release
+          merge-multiple: true
+      - name: Checksums
+        working-directory: release
+        run: sha256sum steam-workers-* > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: "release/steam-workers-*"
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/steam-workers-* release/SHA256SUMS --draft --repo "$GITHUB_REPOSITORY" \
+            --title "Steam Workers $GITHUB_REF_NAME (unsigned preview)" \
+            --notes "Unsigned preview builds (Rust rewrite). macOS and Windows will warn on first start; see the site for how to open them. Verify with SHA256SUMS or gh attestation verify."

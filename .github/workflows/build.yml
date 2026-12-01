@@ -1,9 +1,7 @@
-name: build
-# Сборка готовых программ. Запускается вручную или по тегу версии; на push в ветки и в pull request не реагирует.
+name: build-python-legacy
+# Сборка старой версии на Python (PyInstaller). Только вручную: выпуски делает workflow release (Rust).
 on:
   workflow_dispatch:
-  push:
-    tags: ["v*"]
 
 permissions:
   contents: read
