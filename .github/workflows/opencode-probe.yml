@@ -32,14 +32,23 @@ jobs:
         run: |
           ls commands
           for f in commands/serve*.ts commands/web*.ts server-process.ts; do [ -f "$f" ] && { echo "===== $f"; sed -n 1,120p "$f"; }; done
-      - name: Run the server from source on Linux x64
-        working-directory: oc
+      - name: Commands list
+        working-directory: oc/packages/cli/src
+        run: |
+          grep -n -E "command\(|name:|\"serve\"|\"service\"|\"web\"" commands/commands.ts | head -40
+          ls commands/handlers | head -40
+          cat ../bunfig.toml
+      - name: Run the server from source on Linux x64 (cwd packages/cli, as the dev script)
+        working-directory: oc/packages/cli
         run: |
           export HOME=$RUNNER_TEMP/h; mkdir -p $HOME
-          (timeout 90 bun run packages/cli/src/index.ts serve --help 2>&1 | head -40) || true
+          export OPENCODE_PASSWORD=probe-pass OPENCODE_DISABLE_AUTOUPDATE=1
+          (timeout 90 bun run src/index.ts serve --help 2>&1 | head -40) || true
           echo "===== запуск"
-          (timeout 60 bun run packages/cli/src/index.ts serve --port 4097 --hostname 127.0.0.1 > $RUNNER_TEMP/serve.log 2>&1 &)
-          sleep 25
+          (timeout 70 bun run src/index.ts serve --port 4097 --hostname 127.0.0.1 > $RUNNER_TEMP/serve.log 2>&1 &)
+          sleep 30
           echo "--- лог сервера:"; head -60 $RUNNER_TEMP/serve.log
           echo "--- запросы:"
-          for p in / /health /api/health /doc /api/doc /openapi.json; do printf "%s -> " "$p"; curl -s -o /dev/null -w "%{http_code} %{content_type}\n" --max-time 5 "http://127.0.0.1:4097$p"; done
+          for p in / /health /api/health /doc /api/doc /openapi.json /app; do printf "%s -> " "$p"; curl -s -o /dev/null -w "%{http_code} %{content_type}\n" --max-time 5 -u "opencode:probe-pass" "http://127.0.0.1:4097$p"; done
+          echo "--- ответ /health:"; curl -s --max-time 5 -u "opencode:probe-pass" http://127.0.0.1:4097/health | head -c 400; echo
+          echo "--- размеры: исходники пакетов (без node_modules)"; cd ../..; du -sh packages 2>/dev/null | tail -1
