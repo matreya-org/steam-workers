@@ -1,10 +1,12 @@
 name: android-app
 # Приложение Android (предварительная версия): роутер бесплатных моделей (Rust), сервер OpenCode (Bun) и окно-оболочка (Kotlin).
-# Собирается только здесь (на Маке нет Android SDK). Артефакт: APK и отчёт статических проверок. Ничего не публикуется.
+# Собирается только здесь (на Маке нет Android SDK). APK подписывается постоянным ключом из секретов репозитория (в файлах ключа нет).
+# По тегу android-v* дополнительно создаётся ЧЕРНОВИК пред-релиза: владелец смотрит файлы и публикует сам.
 on:
   workflow_dispatch:
   push:
     paths: ["android/**", "rust/**", ".github/workflows/android-app.yml"]
+    tags: ["android-v*"]
 
 permissions:
   contents: read
@@ -98,19 +100,45 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
         with:
           gradle-version: "8.10.2"
-      - name: Build the APK
+      - name: Version
+        run: |
+          set -eu
+          case "$GITHUB_REF" in
+            refs/tags/android-v*) V="${GITHUB_REF#refs/tags/android-v}" ;;
+            *) V="0.1.0-dev.$GITHUB_RUN_NUMBER" ;;
+          esac
+          echo "SW_VERSION_NAME=$V" >> "$GITHUB_ENV"
+          echo "SW_VERSION_CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          echo "version $V code $GITHUB_RUN_NUMBER"
+      - name: Signing key from the repository secrets (never printed)
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -eu
+          test -n "$KS_B64" && test -n "$KS_PW"
+          printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/sw.p12"
+          chmod 600 "$RUNNER_TEMP/sw.p12"
+          echo "SW_KEYSTORE=$RUNNER_TEMP/sw.p12" >> "$GITHUB_ENV"
+          echo "::add-mask::$KS_PW"
+          echo "SW_KEYSTORE_PASSWORD=$KS_PW" >> "$GITHUB_ENV"
+          keytool -list -keystore "$RUNNER_TEMP/sw.p12" -storepass "$KS_PW" -alias steamworkers | tail -2
+      - name: Build the signed release APK
         working-directory: android
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle assembleRelease --no-daemon --stacktrace
       - name: Static checks of the APK
+        env:
+          EXPECTED_CERT_SHA256: "0ba852e9e867efa49be96803c77f380335d8e8143437b00edcdadcfa62a9694b"
         run: |
           set -u
-          APK=$(ls android/app/build/outputs/apk/debug/*.apk | head -1)
+          APK=$(ls android/app/build/outputs/apk/release/*.apk | head -1)
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           mkdir -p out
-          cp "$APK" out/steam-workers-android.apk
+          cp "$APK" "out/steam-workers-android-$SW_VERSION_NAME.apk"
+          APK="out/steam-workers-android-$SW_VERSION_NAME.apk"
           {
             echo "== aapt2 badging"; "$BT/aapt2" dump badging "$APK" | grep -E "^package|targetSdk|uses-permission|native-code|application-label:"
-            echo "== apksigner"; "$BT/apksigner" verify --verbose "$APK" | head -4
+            echo "== apksigner"; "$BT/apksigner" verify --verbose --print-certs "$APK" | head -8
             echo "== размер APK"; ls -la "$APK"
             echo "== библиотеки в APK"
             rm -rf x && mkdir x && unzip -q -o "$APK" 'lib/*' 'assets/*' -d x
@@ -118,8 +146,54 @@ jobs:
             echo "-- libswrouter.so"; readelf -h x/lib/arm64-v8a/libswrouter.so | grep -E "Type|Machine"; readelf -d x/lib/arm64-v8a/libswrouter.so | grep NEEDED
           } 2>&1 | tee out/report.txt
           "$BT/apksigner" verify "$APK"
+          # отпечаток сертификата в APK должен совпасть с опубликованным
+          GOT=$("$BT/apksigner" verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          echo "certificate sha256: $GOT"
+          test "$GOT" = "$EXPECTED_CERT_SHA256"
+          "$BT/aapt2" dump badging "$APK" | grep -q "^package: name='org.steamworkers.app'"
+      - name: Remove the keystore from the runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sw.p12"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: steam-workers-android-apk
           path: out/
           if-no-files-found: error
+
+  release:
+    # Только для тега android-v*. Черновик пред-релиза: владелец смотрит файлы и публикует сам.
+    if: startsWith(github.ref, 'refs/tags/android-v')
+    needs: app
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: steam-workers-android-apk
+          path: release
+      - name: Checksums
+        working-directory: release
+        run: |
+          rm -f report.txt
+          sha256sum steam-workers-android-*.apk > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: "release/steam-workers-android-*.apk"
+      - name: Create draft pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'EOF'
+          Preview of Steam Workers for Android (arm64, Android 8+). OpenCode and the free-model router run entirely on the phone. Not from Google Play: install by hand (allow installing from this source, or use `adb install`).
+
+          Signing certificate SHA-256: `0B:A8:52:E9:E8:67:EF:A4:9B:E9:68:03:C7:7F:38:03:35:D8:E8:14:34:37:B0:0E:DC:DA:DC:FA:62:A9:69:4B`
+          Check with `apksigner verify --print-certs`, plus SHA256SUMS or `gh attestation verify`. The same key signs every update, so later versions install over this one and keep your data.
+
+          Inside: OpenCode v2.4.3 (MIT) and the official Bun 1.4.5 (MIT), unmodified. Free models may log prompts at the provider. The sign-in key is limited to $0.5. No payments, no tracking.
+          EOF
+          gh release create "$GITHUB_REF_NAME" release/steam-workers-android-*.apk release/SHA256SUMS --draft --prerelease --repo "$GITHUB_REPOSITORY" \
+            --title "Steam Workers for Android ${GITHUB_REF_NAME#android-v} (preview)" --notes-file notes.md

@@ -8,17 +8,34 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "org.steamworkers.diag"
+        applicationId = "org.steamworkers.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.0.1-diag"
+        // versionCode растёт с каждой сборкой в CI (номер запуска), иначе обновление поверх не встанет
+        versionCode = (System.getenv("SW_VERSION_CODE") ?: "1").toInt()
+        versionName = System.getenv("SW_VERSION_NAME") ?: "0.1.0-dev"
         ndk { abiFilters += listOf("arm64-v8a") }
+    }
+
+    // Ключ подписи приходит только из окружения CI (секреты репозитория); в файлах его нет.
+    val keystorePath = System.getenv("SW_KEYSTORE")
+    signingConfigs {
+        if (keystorePath != null) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("SW_KEYSTORE_PASSWORD")
+                keyAlias = "steamworkers"
+                keyPassword = System.getenv("SW_KEYSTORE_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         debug { isMinifyEnabled = false }
-        release { isMinifyEnabled = false }
+        release {
+            isMinifyEnabled = false
+            if (keystorePath != null) signingConfig = signingConfigs.getByName("release")
+        }
     }
 
     compileOptions {
