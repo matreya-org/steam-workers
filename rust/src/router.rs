@@ -170,6 +170,16 @@ fn rebuild(kind: Kind, body: &Map<String, Value>, model: &str) -> Value {
             }
         }
     }
+    if kind == Kind::OpenAi {
+        if let Some(Value::Array(tools)) = out.get_mut("tools") {
+            // серверные инструменты провайдера (поиск, исполнение кода) могут тарифицироваться: остаются только функции клиента
+            tools.retain(|t| t.get("type").and_then(|x| x.as_str()).map(|s| s == "function").unwrap_or(true));
+            if tools.is_empty() {
+                out.remove("tools");
+                out.remove("tool_choice");
+            }
+        }
+    }
     out.insert("model".into(), Value::String(model.to_string()));
     Value::Object(out)
 }
@@ -304,6 +314,9 @@ async fn handle(s: Arc<Inner>, h: HeaderMap, body: Bytes, kind: Kind) -> Respons
         None => return error_resp(kind, 400, "тело запроса не объект"),
     };
     let stream = obj.get("stream").and_then(|v| v.as_bool()).unwrap_or(false);
+    if s.cfg.store.load().halt {
+        return error_resp(kind, 503, "Предохранитель сработал: зафиксирован расход ключа. Запросы остановлены до ручного разбора.");
+    }
     if quota(&s).await == Some(0) {
         return error_resp(kind, 429, "Бесплатные запросы на сегодня закончились. Они обновятся завтра (счётчик по UTC).");
     }
@@ -576,6 +589,54 @@ mod tests {
         assert_eq!(path, "/messages");
         assert_eq!(v["tools"].as_array().unwrap().len(), 1);
         assert!(v.get("context_management").is_none() && v.get("output_config").is_none());
+    }
+
+    #[tokio::test]
+    async fn openai_route_drops_server_tools_and_keeps_functions() {
+        let e = setup(vec![], vec!["a:free"]).await;
+        let c = reqwest::Client::new();
+        let r = c
+            .post(format!("http://127.0.0.1:{}/v1/chat/completions", e.port))
+            .bearer_auth(&e.token)
+            .json(&json!({"model": "free-auto", "messages": [{"role": "user", "content": "x"}], "stream": false,
+                          "tools": [{"type": "web_search_preview"}, {"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}]}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status().as_u16(), 200);
+        {
+            let seen = e.fake.seen.lock().unwrap();
+            assert_eq!(seen[0].1["tools"].as_array().unwrap().len(), 1);
+            assert_eq!(seen[0].1["tools"][0]["type"], "function");
+        }
+        // только серверный инструмент: поле tools и tool_choice убираются целиком
+        let r = c
+            .post(format!("http://127.0.0.1:{}/v1/chat/completions", e.port))
+            .bearer_auth(&e.token)
+            .json(&json!({"model": "free-auto", "messages": [{"role": "user", "content": "x"}], "stream": false,
+                          "tools": [{"type": "web_search_preview"}], "tool_choice": "auto"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status().as_u16(), 200);
+        let seen = e.fake.seen.lock().unwrap();
+        assert!(seen[1].1.get("tools").is_none() && seen[1].1.get("tool_choice").is_none());
+    }
+
+    #[tokio::test]
+    async fn halted_router_refuses_requests() {
+        let e = setup(vec![], vec!["a:free"]).await;
+        e.store.update(|s| s.halt = true).unwrap();
+        let c = reqwest::Client::new();
+        let r = c
+            .post(format!("http://127.0.0.1:{}/v1/chat/completions", e.port))
+            .bearer_auth(&e.token)
+            .json(&json!({"model": "free-auto", "messages": [{"role": "user", "content": "x"}], "stream": false}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status().as_u16(), 503);
+        assert!(e.fake.seen.lock().unwrap().is_empty(), "при сработавшем предохранителе наружу ничего не уходит");
     }
 
     #[tokio::test]
