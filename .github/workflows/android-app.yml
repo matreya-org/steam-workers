@@ -5,6 +5,7 @@ name: android-app
 on:
   workflow_dispatch:
   push:
+    branches: ["**"]
     paths: ["android/**", "rust/**", ".github/workflows/android-app.yml"]
     tags: ["android-v*"]
 
