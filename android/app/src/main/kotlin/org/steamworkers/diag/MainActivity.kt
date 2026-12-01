@@ -2,295 +2,177 @@ package org.steamworkers.diag
 
 import android.Manifest
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.system.Os
-import android.system.OsConstants
-import android.view.View
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
 import android.view.WindowInsets
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.concurrent.thread
 
-/** Диагностика без внешних библиотек. Показывает результаты на экране; ключи и токены не выводит. */
+/** Главный экран: одна главная кнопка. Вход, запуск движка и открытие OpenCode выполняются по порядку. */
 class MainActivity : Activity() {
-    private lateinit var logView: TextView
-    private lateinit var scroll: ScrollView
-    private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private val ui = Handler(Looper.getMainLooper())
+    private lateinit var keyLine: TextView
+    private lateinit var engineLine: TextView
+    private lateinit var note: TextView
+    private lateinit var primary: Button
+    @Volatile private var busy = false
+
+    private val bg = Color.parseColor("#1B1B1B")
+    private val card = Color.parseColor("#262626")
+    private val accent = Color.parseColor("#005C80")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // всё (кнопки и журнал) в одной прокручиваемой колонке
-        val root = LinearLayout(this).apply {
+        window.statusBarColor = bg
+        val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 24, 24, 24)
+            setPadding(dp(20), dp(20), dp(20), dp(20))
         }
-        scroll = ScrollView(this)
-        logView = TextView(this).apply {
-            typeface = Typeface.MONOSPACE
-            textSize = 12f
-            setTextIsSelectable(true)
+        col.addView(text("Steam Workers", 28f, Color.WHITE, bold = true))
+        col.addView(text("OpenCode на вашем телефоне с бесплатными нейросетями. Нейросеть выбирается и меняется сама.", 15f, Color.parseColor("#B8B8B8"), top = 6))
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(card)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
         }
-        fun button(text: String, action: () -> Unit) {
-            root.addView(Button(this).apply {
-                this.text = text
-                isAllCaps = false
-                setOnClickListener { action() }
-            })
-        }
-        button("Запустить всё (1-4)") { runAll() }
-        button("1. HTTPS из Rust (встроенные сертификаты)") { thread { checkHttps() } }
-        button("2. Локальный сервер: Rust к самому себе") { thread { checkRustLoopback() } }
-        button("3. Локальный сервер: Kotlin по открытому HTTP") { thread { checkKotlinLoopback() } }
-        button("4. Вставка из буфера обмена") { checkClipboard() }
-        button("5. Открыть браузер (Intent)") { openBrowser() }
-        button("6. Проверка перехвата паники") { log("паника: " + Native.testPanic()) }
-        button("7. Служба: старт") { startDiagService() }
-        button("8. Служба: что с ней сейчас") { thread { serviceStatus() } }
-        button("9. Служба: стоп") { startService(Intent(this, DiagService::class.java).setAction(DiagService.ACTION_STOP)) }
-        button("10. Запуск бинарника (nativeLibraryDir и filesDir)") { thread { checkExec() } }
-        button("11. Bun (официальный) из nativeLibraryDir") { thread { checkBun() } }
-        button("12. Войти через OpenRouter") { thread { signIn() } }
-        button("13. Движок: старт (роутер + OpenCode)") { startEngine() }
-        button("14. Движок: что сейчас") { log("движок: ${EngineService.status}, работает: ${EngineService.running}") }
-        button("15. Окно OpenCode") { startActivity(Intent(this, WebActivity::class.java)) }
-        button("16. Движок: стоп") { startService(Intent(this, EngineService::class.java).setAction(EngineService.ACTION_STOP)) }
-        button("17. Сеть программы-роутера (net-test)") { thread { netTest() } }
-        button("Копировать журнал") { copyLog() }
-        button("Поделиться журналом") { shareLog() }
-        root.addView(logView)
-        scroll.addView(root)
+        keyLine = text("", 16f, Color.WHITE)
+        engineLine = text("", 16f, Color.WHITE, top = 8)
+        box.addView(keyLine)
+        box.addView(engineLine)
+        col.addView(box, lp(top = 20))
+
+        primary = button("Открыть OpenCode", accent) { onPrimary() }
+        col.addView(primary, lp(top = 20, h = 64))
+        col.addView(button("Остановить движок", card) {
+            startService(Intent(this, EngineService::class.java).setAction(EngineService.ACTION_STOP))
+        }, lp(top = 10))
+        col.addView(button("Войти в OpenRouter заново", card) { thread { signInFlow(force = true) } }, lp(top = 10))
+
+        note = text("", 14f, Color.parseColor("#FFC878"), top = 16)
+        col.addView(note)
+        col.addView(text("Важно. Всё, что вы пишете нейросети, уходит бесплатным сервисам, и они могут это хранить. Не вводите пароли, личные данные и чужие секреты.", 13f, Color.parseColor("#9A9A9A"), top = 16))
+        col.addView(button("Для опытных: диагностика", Color.TRANSPARENT) { startActivity(Intent(this, DiagActivity::class.java)) }, lp(top = 12))
+
+        val scroll = ScrollView(this).apply { setBackgroundColor(bg); addView(col) }
         setContentView(scroll)
         scroll.setOnApplyWindowInsetsListener { v, insets ->
             val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             v.setPadding(b.left, b.top, b.right, b.bottom)
             insets
         }
-        header()
-    }
 
-    private fun log(msg: String) {
-        val line = "${fmt.format(Date())} $msg\n"
-        File(filesDir, "diag.log").appendText(line)
-        runOnUiThread {
-            logView.append(line)
+        if (!getSharedPreferences("sw", MODE_PRIVATE).getBoolean("privacy_ok", false)) {
+            AlertDialog.Builder(this)
+                .setTitle("Перед началом")
+                .setMessage("Всё, что вы напишете нейросети, уходит бесплатным сервисам, и они могут это хранить. Не вводите пароли, личные данные и чужие секреты. Продолжить?")
+                .setPositiveButton("Продолжить") { _, _ -> getSharedPreferences("sw", MODE_PRIVATE).edit().putBoolean("privacy_ok", true).apply() }
+                .setNegativeButton("Выйти") { _, _ -> finish() }
+                .setCancelable(false).show()
+        }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
     }
 
-    private fun header() {
-        Native.installPanicHook(File(filesDir, "panic.log").absolutePath)
-        val page = try { Os.sysconf(OsConstants._SC_PAGESIZE) } catch (e: Throwable) { -1 }
-        log("устройство: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-        log("ABI: ${Build.SUPPORTED_ABIS.joinToString()} · размер страницы памяти: $page")
-        log("Rust: ${Native.info()}")
-        val panic = File(filesDir, "panic.log")
-        if (panic.exists() && panic.length() > 0) log("ПАНИКА С ПРОШЛОГО ЗАПУСКА:\n" + panic.readText().take(1500))
+    override fun onResume() {
+        super.onResume()
+        tick()
     }
 
-    private fun runAll() {
-        thread {
-            checkHttps()
-            checkRustLoopback()
-            checkKotlinLoopback()
-            runOnUiThread { checkClipboard() }
+    override fun onPause() {
+        ui.removeCallbacksAndMessages(null)
+        super.onPause()
+    }
+
+    private fun tick() {
+        val has = Engine.hasKey(this)
+        val last = Engine.lastSignIn(this)
+        keyLine.text = if (!has) "Ключ OpenRouter: нет, нужен вход"
+        else if (last.startsWith("NOLIMIT")) "Ключ OpenRouter: есть, но без лимита (небезопасно)"
+        else "Ключ OpenRouter: есть, лимит расходов $0.5"
+        engineLine.text = "Движок: " + EngineService.status
+        primary.text = when {
+            busy -> "Подождите…"
+            !has -> "Войти и открыть OpenCode"
+            else -> "Открыть OpenCode"
         }
+        primary.isEnabled = !busy
+        ui.postDelayed({ tick() }, 1000)
     }
 
-    private fun checkHttps() {
-        log("1. HTTPS /models (без ключа)…")
-        log("   " + Native.httpsGet("https://openrouter.ai/api/v1/models"))
+    private fun onPrimary() {
+        if (busy) return
+        thread { flow() }
     }
 
-    private fun checkRustLoopback() {
-        val port = Native.startEcho()
-        if (port <= 0) { log("2. НЕТ: сервер не запустился"); return }
-        log("2. Rust к самому себе, порт $port: " + Native.selfConnect(port))
-    }
+    private fun setNote(s: String) = runOnUiThread { note.text = s }
 
-    private fun checkKotlinLoopback() {
-        val port = Native.startEcho()
-        if (port <= 0) { log("3. НЕТ: сервер не запустился"); return }
+    private fun signInFlow(force: Boolean): Boolean {
+        if (busy) return false
+        if (!force && Engine.hasKey(this)) return true
+        busy = true
         try {
-            val c = URL("http://127.0.0.1:$port/").openConnection() as HttpURLConnection
-            c.connectTimeout = 3000
-            c.readTimeout = 3000
-            val body = c.inputStream.bufferedReader().readText()
-            log("3. Kotlin по HTTP на 127.0.0.1: код ${c.responseCode}, ответ «$body»")
-        } catch (e: Throwable) {
-            log("3. НЕТ: ${e.javaClass.simpleName}: ${e.message}")
+            setNote("Откроется сайт OpenRouter: войдите и нажмите Authorize, потом вернитесь сюда.")
+            // пока открыт браузер, приложение в фоне: служба переднего плана сохраняет доступ в сеть
+            try { startForegroundService(Intent(this, DiagService::class.java)) } catch (_: Throwable) {}
+            val ok = Engine.signIn(this,
+                onUrl = { url -> runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Throwable) { setNote("Не удалось открыть браузер.") } } },
+                onLine = { })
+            startService(Intent(this, DiagService::class.java).setAction(DiagService.ACTION_STOP))
+            setNote(if (ok) "" else "Вход не удался. Нажмите кнопку ещё раз.")
+            return ok
+        } finally {
+            busy = false
         }
     }
 
-    private fun runExec(label: String, vararg cmd: String) {
+    private fun flow() {
+        if (!Engine.hasKey(this) && !signInFlow(force = false)) return
+        busy = true
         try {
-            val p = ProcessBuilder(*cmd).redirectErrorStream(true).start()
-            val out = p.inputStream.bufferedReader().readText().trim()
-            val code = p.waitFor()
-            log("   $label: код $code, вывод: ${out.take(200)}")
-        } catch (e: Throwable) {
-            log("   $label: НЕТ ${e.javaClass.simpleName}: ${e.message?.take(160)}")
-        }
-    }
-
-    private fun checkExec() {
-        val dir = applicationInfo.nativeLibraryDir
-        log("10. targetSdk ${applicationInfo.targetSdkVersion}; nativeLibraryDir = $dir")
-        runExec("из nativeLibraryDir (libexecprobe.so)", "$dir/libexecprobe.so", "a", "b")
-        try {
-            val copy = File(filesDir, "execprobe-copy")
-            File(dir, "libexecprobe.so").copyTo(copy, overwrite = true)
-            copy.setExecutable(true)
-            runExec("из filesDir (ожидается запрет W^X)", copy.path, "a", "b")
-        } catch (e: Throwable) {
-            log("   копия в filesDir: НЕТ ${e.javaClass.simpleName}: ${e.message?.take(120)}")
-        }
-        runExec("системный /system/bin/sh", "/system/bin/sh", "-c", "echo shell-ok; id -u")
-    }
-
-    private fun runBun(label: String, vararg args: String) {
-        val bun = "${applicationInfo.nativeLibraryDir}/libbun.so"
-        try {
-            val pb = ProcessBuilder(bun, *args).redirectErrorStream(true)
-            pb.environment()["HOME"] = filesDir.path
-            pb.environment()["TMPDIR"] = cacheDir.path
-            pb.directory(filesDir)
-            val p = pb.start()
-            val out = p.inputStream.bufferedReader().readText().trim()
-            val code = p.waitFor()
-            log("   $label: код $code, вывод: ${out.take(300)}")
-        } catch (e: Throwable) {
-            log("   $label: НЕТ ${e.javaClass.simpleName}: ${e.message?.take(160)}")
-        }
-    }
-
-    private fun checkBun() {
-        log("11. Официальный Bun из nativeLibraryDir")
-        runBun("bun --version", "--version")
-        runBun("JavaScript (JIT)", "-e", "console.log(JSON.stringify({sum: [1,2,3].reduce((a,b)=>a+b,0), arch: process.arch, platform: process.platform}))")
-        runBun("файлы (statx)", "-e", "const fs=require('fs');fs.writeFileSync(process.env.HOME+'/bun-probe.txt','ok');console.log(fs.statSync(process.env.HOME+'/bun-probe.txt').size)")
-        runBun("сеть (HTTPS)", "-e", "fetch('https://openrouter.ai/api/v1/models').then(r=>console.log('HTTP',r.status)).catch(e=>console.log('ERR',String(e)))")
-        runBun("локальный сервер", "-e", "const s=Bun.serve({port:0,fetch(){return new Response('ok')}});fetch('http://127.0.0.1:'+s.port).then(r=>r.text()).then(t=>{console.log('serve',t);s.stop()})")
-    }
-
-    private fun netTest() {
-        log("17. Проверка сети программой-роутером (как её запускает приложение)")
-        try {
-            val pb = ProcessBuilder("${applicationInfo.nativeLibraryDir}/${Engine.ROUTER}", "net-test").redirectErrorStream(true)
-            pb.environment().putAll(Engine.routerEnv(this))
-            val p = pb.start()
-            p.inputStream.bufferedReader().forEachLine { log("   $it") }
-            log("   код ${p.waitFor()}")
-        } catch (e: Throwable) {
-            log("17. НЕТ: ${e.javaClass.simpleName}: ${e.message?.take(160)}")
-        }
-    }
-
-    private fun signIn() {
-        log("12. Вход через OpenRouter: запускаю программу входа")
-        // пока открыт браузер, приложение в фоне: служба переднего плана сохраняет доступ в сеть
-        try { startForegroundService(Intent(this, DiagService::class.java)) } catch (_: Throwable) {}
-        try {
-            val pb = ProcessBuilder("${applicationInfo.nativeLibraryDir}/${Engine.ROUTER}", "sign-in").redirectErrorStream(true)
-            pb.environment().putAll(Engine.routerEnv(this))
-            val p = pb.start()
-            p.inputStream.bufferedReader().forEachLine { l ->
-                when {
-                    l.startsWith("AUTH_URL ") -> {
-                        val url = l.removePrefix("AUTH_URL ").trim()
-                        log("   ссылка входа получена, открываю браузер (нажмите Authorize)")
-                        runOnUiThread {
-                            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (e: Throwable) { log("   НЕТ: ${e.javaClass.simpleName}") }
-                        }
-                    }
-                    l.startsWith("OK ") -> log("   ключ сохранён: ${l.take(60)}")
-                    l.startsWith("NOLIMIT") -> log("   ВНИМАНИЕ: у ключа нет лимита до \$0.5: ${l.take(60)}")
-                    else -> log("   ${l.take(160)}")
+            if (!EngineService.running) {
+                setNote("Запускаю движок…")
+                startForegroundService(Intent(this, EngineService::class.java))
+                val deadline = System.currentTimeMillis() + 100_000
+                while (!EngineService.running && System.currentTimeMillis() < deadline) {
+                    if (EngineService.status.startsWith("роутер не запустился") || EngineService.status.startsWith("OpenCode завершился") || EngineService.status.startsWith("ошибка")) break
+                    Thread.sleep(500)
                 }
             }
-            log("   программа входа завершилась, код ${p.waitFor()}")
-            startService(Intent(this, DiagService::class.java).setAction(DiagService.ACTION_STOP))
-        } catch (e: Throwable) {
-            log("12. НЕТ: ${e.javaClass.simpleName}: ${e.message?.take(160)}")
+            if (EngineService.running) { setNote(""); runOnUiThread { startActivity(Intent(this, WebActivity::class.java)) } }
+            else setNote("Движок не запустился: ${EngineService.status}")
+        } finally {
+            busy = false
         }
     }
 
-    private fun startEngine() {
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
-            log("13. Нужно разрешение на уведомления: подтвердите и нажмите ещё раз")
-            return
-        }
-        startForegroundService(Intent(this, EngineService::class.java))
-        log("13. Движок запускается (распаковка, роутер, OpenCode); проверьте кнопкой 14")
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun text(s: String, size: Float, color: Int, bold: Boolean = false, top: Int = 0) = TextView(this).apply {
+        text = s; textSize = size; setTextColor(color)
+        if (bold) typeface = Typeface.DEFAULT_BOLD
+        layoutParams = lp(top = top)
     }
 
-    private fun checkClipboard() {
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val t = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
-        if (t.isNullOrEmpty()) {
-            log("4. Буфер пуст или недоступен. Скопируйте любой текст и нажмите ещё раз.")
-        } else {
-            // содержимое не показываем: только длина и признак ключа
-            log("4. Буфер обмена: ${t.length} знаков, начинается с «sk-»: ${t.startsWith("sk-")}")
-        }
+    private fun button(s: String, color: Int, onClick: () -> Unit) = Button(this).apply {
+        text = s; isAllCaps = false; textSize = 16f; setTextColor(Color.WHITE)
+        setBackgroundColor(color)
+        setOnClickListener { onClick() }
     }
 
-    private fun openBrowser() {
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://openrouter.ai/")))
-            log("5. Intent на браузер отправлен")
-        } catch (e: Throwable) {
-            log("5. НЕТ: ${e.javaClass.simpleName}: ${e.message}")
-        }
-    }
-
-    private fun startDiagService() {
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            log("7. Нужно разрешение на уведомления: подтвердите окно и нажмите «Служба: старт» ещё раз")
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-            return
-        }
-        try {
-            startForegroundService(Intent(this, DiagService::class.java))
-            log("7. Служба запущена. Уйдите на главный экран, выключите экран, подождите 5-10 минут, потом вернитесь и нажмите 8.")
-        } catch (e: Throwable) {
-            log("7. НЕТ: ${e.javaClass.simpleName}: ${e.message}")
-        }
-    }
-
-    private fun serviceStatus() {
-        val hb = File(filesDir, "heartbeat.log")
-        if (!hb.exists()) { log("8. Отметок нет: служба ещё не запускалась"); return }
-        val lines = hb.readLines()
-        log("8. Отметок: ${lines.size}. Первая: ${lines.first()}")
-        log("   Последняя: ${lines.last()}")
-        val port = File(filesDir, "echo-port.txt").takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull()
-        if (port != null) log("   Служба отвечает на порту $port: " + Native.selfConnect(port))
-    }
-
-    private fun copyLog() {
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("журнал", logView.text))
-        log("журнал скопирован в буфер обмена")
-    }
-
-    private fun shareLog() {
-        val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, logView.text.toString())
-        startActivity(Intent.createChooser(i, "Поделиться журналом"))
-    }
+    private fun lp(top: Int = 0, h: Int = LinearLayout.LayoutParams.WRAP_CONTENT) =
+        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, if (h > 0) dp(h) else h).apply { topMargin = dp(top) }
 }

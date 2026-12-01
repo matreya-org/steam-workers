@@ -7,7 +7,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
-        android:label="SW Diag"
+        android:label="Steam Workers"
+        android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:extractNativeLibs="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -24,6 +25,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".DiagActivity"
+            android:exported="false"
+            android:label="Диагностика"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity android:name=".WebActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
 

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.os.Bundle
 import android.view.WindowInsets
+import android.widget.FrameLayout
 import android.webkit.HttpAuthHandler
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -26,12 +27,20 @@ class WebActivity : Activity() {
         web.settings.domStorageEnabled = true
         web.settings.cacheMode = WebSettings.LOAD_DEFAULT
         web.webViewClient = object : WebViewClient() {
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                try { java.io.File(filesDir, "web.log").appendText("${System.currentTimeMillis() / 1000} ${url?.replace(Regex("/auth/connect/[A-Za-z0-9_-]+"), "/auth/connect/…")}\n") } catch (_: Throwable) {}
+            }
+
             override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String?, realm: String?) {
                 handler.proceed("opencode", EngineService.password)
             }
         }
-        setContentView(web)
-        web.setOnApplyWindowInsetsListener { v, insets ->
+        // отступы под строкой состояния, вырезом и клавиатурой ставим на контейнер: сам WebView их не применяет
+        val frame = FrameLayout(this)
+        frame.setBackgroundColor(0xFFF8F8F8.toInt())
+        frame.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        setContentView(frame)
+        frame.setOnApplyWindowInsetsListener { v, insets ->
             val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
             v.setPadding(b.left, b.top, b.right, b.bottom)
             insets

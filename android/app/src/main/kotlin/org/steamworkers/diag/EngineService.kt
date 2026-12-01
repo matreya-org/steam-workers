@@ -77,8 +77,8 @@ class EngineService : Service() {
             password = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
             ocPort = freePort()
             log("запуск OpenCode на порту $ocPort")
-            val opb = ProcessBuilder("$native/${Engine.BUN}", "steamworkers-entry.js")
-            opb.directory(Engine.ocDir(this))
+            val opb = ProcessBuilder("$native/${Engine.BUN}", File(Engine.ocDir(this), "steamworkers-entry.js").path)
+            opb.directory(Engine.workspace(this))
             val env = opb.environment()
             env["HOME"] = Engine.ocHome(this).path
             env["TMPDIR"] = cacheDir.path

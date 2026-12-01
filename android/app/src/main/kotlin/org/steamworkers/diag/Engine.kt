@@ -50,6 +50,39 @@ object Engine {
             .put("models", JSONObject().put("free-auto", JSONObject().put("name", "Free (auto)")))))
         .toString()
 
+    fun hasKey(c: Context): Boolean = File(swHome(c), "key").let { it.exists() && it.length() > 20 }
+
+    /** Результат последнего входа ("OK limit=0.5 usage=0" или текст ошибки), хранится рядом с ключом. */
+    fun lastSignIn(c: Context): String = File(swHome(c), "signin.txt").takeIf { it.exists() }?.readText()?.trim() ?: ""
+
+    /**
+     * Вход через OpenRouter: запускает `libswrouter.so sign-in`, отдаёт адрес входа в onUrl и строки состояния в onLine.
+     * Возвращает true, если ключ сохранён. Блокирует поток до конца входа (до 10 минут).
+     */
+    fun signIn(c: Context, onUrl: (String) -> Unit, onLine: (String) -> Unit): Boolean {
+        return try {
+            val pb = ProcessBuilder("${c.applicationInfo.nativeLibraryDir}/$ROUTER", "sign-in").redirectErrorStream(true)
+            pb.environment().putAll(routerEnv(c))
+            val p = pb.start()
+            var ok = false
+            p.inputStream.bufferedReader().forEachLine { l ->
+                when {
+                    l.startsWith("AUTH_URL ") -> onUrl(l.removePrefix("AUTH_URL ").trim())
+                    l.startsWith("OK ") || l.startsWith("NOLIMIT") -> {
+                        ok = true
+                        File(swHome(c), "signin.txt").writeText(l)
+                        onLine(l)
+                    }
+                    else -> onLine(l)
+                }
+            }
+            p.waitFor() == 0 && ok
+        } catch (e: Throwable) {
+            onLine("${e.javaClass.simpleName}: ${e.message}")
+            false
+        }
+    }
+
     fun httpOk(url: String): Boolean = try {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 1500
