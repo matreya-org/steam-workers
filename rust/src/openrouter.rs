@@ -1,0 +1,71 @@
+//! Клиент OpenRouter: информация о ключе, список моделей. Базовый адрес можно подменить (`STEAMWORKERS_UPSTREAM`) для тестов.
+use crate::errors::network;
+use serde_json::Value;
+use std::time::Duration;
+
+pub const DEFAULT_BASE: &str = "https://openrouter.ai/api/v1";
+
+pub fn upstream_base() -> String {
+    std::env::var("STEAMWORKERS_UPSTREAM").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| DEFAULT_BASE.to_string())
+}
+
+pub fn client() -> reqwest::Client {
+    reqwest::Client::builder().connect_timeout(Duration::from_secs(15)).user_agent("steam-workers").build().expect("http client")
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct KeyInfo {
+    pub label: Option<String>,
+    pub limit: Option<f64>,
+    pub usage: f64,
+    pub free_remaining: Option<u64>,
+}
+
+fn net_msg(e: &reqwest::Error) -> String {
+    if e.is_connect() || e.is_timeout() {
+        "Нет связи с сервером. Обычно это сбой интернета, VPN или DNS-фильтра: подождите минуту и повторите.".into()
+    } else {
+        format!("Ошибка сети: {}", e)
+    }
+}
+
+async fn get_json(c: &reqwest::Client, url: &str, key: &str) -> anyhow::Result<Value> {
+    let mut last = None;
+    for i in 0..4u64 {
+        match c.get(url).bearer_auth(key).timeout(Duration::from_secs(30)).send().await {
+            Ok(r) => {
+                let status = r.status();
+                if !status.is_success() {
+                    return Err(network(format!("OpenRouter ответил ошибкой {}", status.as_u16())));
+                }
+                return r.json::<Value>().await.map_err(|e| network(net_msg(&e)));
+            }
+            Err(e) => {
+                // сбой DNS или соединения случается до отправки запроса: повтор безопасен
+                let retry = e.is_connect() && i < 3;
+                last = Some(e);
+                if retry {
+                    tokio::time::sleep(Duration::from_millis(1500 * (i + 1))).await;
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+    Err(network(net_msg(&last.expect("error"))))
+}
+
+pub async fn key_info(c: &reqwest::Client, base: &str, key: &str) -> anyhow::Result<KeyInfo> {
+    let v = get_json(c, &format!("{}/key", base), key).await?;
+    let d = &v["data"];
+    Ok(KeyInfo {
+        label: d["label"].as_str().map(String::from),
+        limit: d["limit"].as_f64(),
+        usage: d["usage"].as_f64().unwrap_or(0.0),
+        free_remaining: d["free_model_daily_requests"]["remaining"].as_u64(),
+    })
+}
+
+pub async fn models(c: &reqwest::Client, base: &str, key: &str) -> anyhow::Result<Value> {
+    get_json(c, &format!("{}/models", base), key).await
+}

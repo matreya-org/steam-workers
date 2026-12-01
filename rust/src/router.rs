@@ -1,0 +1,605 @@
+//! Локальный роутер «free-auto»: принимает запросы OpenCode (chat/completions) и Claude Code (messages) на 127.0.0.1,
+//! сам выбирает бесплатную модель и переключается на следующую при отказе до первого байта ответа.
+//! Реальный ключ остаётся в этом процессе; клиент получает только локальный токен.
+use crate::chain;
+use crate::openrouter;
+use crate::state::{iso_utc, now_secs, Store};
+use axum::{
+    body::{Body, Bytes},
+    extract::State,
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::Response,
+    routing::{get, post},
+    Router,
+};
+use futures_util::StreamExt;
+use serde_json::{json, Map, Value};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::net::TcpListener;
+use tokio::sync::RwLock;
+
+pub const VIRTUAL_MODEL: &str = "free-auto";
+const OPENAI_ALLOW: &[&str] = &[
+    "messages", "tools", "tool_choice", "stream", "stream_options", "temperature", "top_p", "max_tokens", "max_completion_tokens", "stop",
+    "response_format", "reasoning_effort", "parallel_tool_calls",
+];
+const ANTHROPIC_ALLOW: &[&str] = &["messages", "system", "tools", "tool_choice", "stream", "max_tokens", "temperature", "top_p", "stop_sequences", "thinking", "metadata"];
+
+#[derive(Clone)]
+pub struct RouterConfig {
+    pub upstream: String,
+    pub key: String,
+    pub token: String,
+    pub store: Store,
+    pub ledger: PathBuf,
+    pub chain_file: Option<PathBuf>,
+    pub check_quota: bool,
+    pub attempts: usize,
+    pub first_byte_timeout: Duration,
+}
+
+pub struct Inner {
+    pub cfg: RouterConfig,
+    pub client: reqwest::Client,
+    pub chain: RwLock<Vec<String>>,
+    pub port: AtomicU16,
+    quota: Mutex<(Option<Instant>, Option<u64>)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    OpenAi,
+    Anthropic,
+}
+
+pub async fn bind(cfg: RouterConfig, chain: Vec<String>) -> anyhow::Result<(Arc<Inner>, TcpListener)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let inner = Arc::new(Inner { cfg, client: openrouter::client(), chain: RwLock::new(chain), port: AtomicU16::new(port), quota: Mutex::new((None, None)) });
+    Ok((inner, listener))
+}
+
+pub fn app(inner: Arc<Inner>) -> Router {
+    Router::new()
+        .route("/v1/models", get(models_h))
+        .route("/v1/chat/completions", post(chat_h))
+        .route("/v1/messages", post(messages_h))
+        .fallback(not_found)
+        .with_state(inner)
+}
+
+pub async fn run(inner: Arc<Inner>, listener: TcpListener) -> anyhow::Result<()> {
+    axum::serve(listener, app(inner)).await?;
+    Ok(())
+}
+
+/// Обновляет цепочку из списка моделей OpenRouter; при сбое оставляет прежнюю (и кеш в chain.json).
+pub async fn refresh_chain(s: &Arc<Inner>) -> usize {
+    if let Ok(models) = openrouter::models(&s.client, &s.cfg.upstream, &s.cfg.key).await {
+        let c = chain::build_chain(&models);
+        if !c.is_empty() {
+            if let Some(f) = &s.cfg.chain_file {
+                let _ = std::fs::write(f, serde_json::to_string(&c).unwrap_or_default());
+            }
+            let n = c.len();
+            *s.chain.write().await = c;
+            return n;
+        }
+    }
+    s.chain.read().await.len()
+}
+
+fn json_resp(code: u16, v: Value) -> Response {
+    Response::builder().status(code).header(header::CONTENT_TYPE, "application/json").body(Body::from(v.to_string())).unwrap()
+}
+
+fn error_resp(kind: Kind, code: u16, msg: &str) -> Response {
+    match kind {
+        Kind::OpenAi => json_resp(code, json!({"error": {"message": msg, "type": "steam_workers_error", "code": code}})),
+        Kind::Anthropic => json_resp(code, json!({"type": "error", "error": {"type": "api_error", "message": msg}})),
+    }
+}
+
+async fn not_found() -> Response {
+    json_resp(404, json!({"error": {"message": "not available"}}))
+}
+
+fn ct_eq(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Защита локального порта: нет Origin (запросы из браузера отклоняются), Host только 127.0.0.1 или localhost, верный токен.
+fn check(s: &Arc<Inner>, h: &HeaderMap, kind: Kind) -> Result<(), Response> {
+    if h.contains_key(header::ORIGIN) {
+        return Err(error_resp(kind, 403, "запросы из браузера не принимаются"));
+    }
+    let port = s.port.load(Ordering::Relaxed);
+    let host_ok = h.get(header::HOST).and_then(|v| v.to_str().ok()).map(|v| v == format!("127.0.0.1:{}", port) || v == format!("localhost:{}", port)).unwrap_or(false);
+    if !host_ok {
+        return Err(error_resp(kind, 403, "неверный адрес обращения"));
+    }
+    let given = h
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")))
+        .map(|s| s.to_string())
+        .or_else(|| h.get("x-api-key").and_then(|v| v.to_str().ok()).map(|s| s.to_string()));
+    match given {
+        Some(g) if ct_eq(&g, &s.cfg.token) => Ok(()),
+        _ => Err(error_resp(kind, 401, "нужен локальный токен")),
+    }
+}
+
+async fn models_h(State(s): State<Arc<Inner>>, h: HeaderMap) -> Response {
+    if let Err(r) = check(&s, &h, Kind::OpenAi) {
+        return r;
+    }
+    json_resp(200, json!({"object": "list", "data": [{"id": VIRTUAL_MODEL, "object": "model"}]}))
+}
+
+async fn chat_h(State(s): State<Arc<Inner>>, h: HeaderMap, body: Bytes) -> Response {
+    handle(s, h, body, Kind::OpenAi).await
+}
+
+async fn messages_h(State(s): State<Arc<Inner>>, h: HeaderMap, body: Bytes) -> Response {
+    handle(s, h, body, Kind::Anthropic).await
+}
+
+/// Пересобирает тело запроса только из разрешённых полей и подставляет выбранную модель.
+fn rebuild(kind: Kind, body: &Map<String, Value>, model: &str) -> Value {
+    let allow = if kind == Kind::OpenAi { OPENAI_ALLOW } else { ANTHROPIC_ALLOW };
+    let mut out = Map::new();
+    for k in allow {
+        if let Some(v) = body.get(*k) {
+            out.insert((*k).to_string(), v.clone());
+        }
+    }
+    if kind == Kind::Anthropic {
+        if let Some(Value::Array(tools)) = out.get_mut("tools") {
+            // серверные инструменты (например, веб-поиск) платные: остаются только обычные функции клиента
+            tools.retain(|t| t.get("type").and_then(|x| x.as_str()).map(|s| s == "custom").unwrap_or(true));
+            if tools.is_empty() {
+                out.remove("tools");
+                out.remove("tool_choice");
+            }
+        }
+    }
+    out.insert("model".into(), Value::String(model.to_string()));
+    Value::Object(out)
+}
+
+async fn quota(s: &Arc<Inner>) -> Option<u64> {
+    if !s.cfg.check_quota {
+        return None;
+    }
+    {
+        let g = s.quota.lock().unwrap();
+        if let Some(t) = g.0 {
+            if t.elapsed() < Duration::from_secs(60) {
+                return g.1;
+            }
+        }
+    }
+    let q = openrouter::key_info(&s.client, &s.cfg.upstream, &s.cfg.key).await.ok().and_then(|i| i.free_remaining);
+    *s.quota.lock().unwrap() = (Some(Instant::now()), q);
+    q
+}
+
+fn ledger(s: &Arc<Inner>, model: &str, http: u16, ok: bool, secs: f64) {
+    use std::io::Write;
+    let line = json!({"ts": iso_utc(), "job": "router", "model": model, "http": http, "ok": ok, "seconds": (secs * 10.0).round() / 10.0});
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&s.cfg.ledger) {
+        let _ = writeln!(f, "{}", line);
+    }
+}
+
+fn mark(s: &Arc<Inner>, model: &str, cooldown_secs: Option<f64>, success: bool) {
+    let m = model.to_string();
+    let _ = s.cfg.store.update(move |st| {
+        if success {
+            st.fails.insert(m, 0);
+            return;
+        }
+        if let Some(c) = cooldown_secs {
+            st.cooldown.insert(m.clone(), now_secs() + c);
+        } else {
+            let n = st.fails.get(&m).copied().unwrap_or(0) + 1;
+            st.fails.insert(m.clone(), n);
+            let c = if n >= 3 { 6.0 * 3600.0 } else { 60.0 };
+            st.cooldown.insert(m, now_secs() + c);
+        }
+    });
+}
+
+/// Читает начало потока, пока не придёт первое настоящее событие. Ошибка внутри потока считается отказом модели.
+fn verdict(buf: &[u8]) -> Option<Result<(), String>> {
+    let text = String::from_utf8_lossy(buf).replace("\r\n", "\n");
+    let mut rest = text.as_str();
+    while let Some(pos) = rest.find("\n\n") {
+        let ev = &rest[..pos];
+        rest = &rest[pos + 2..];
+        let mut data = String::new();
+        let mut has = false;
+        for line in ev.lines() {
+            if line.starts_with(':') {
+                continue; // комментарий-«пинг» (например, OPENROUTER PROCESSING)
+            }
+            if let Some(d) = line.strip_prefix("data:") {
+                has = true;
+                data.push_str(d.trim_start());
+            }
+        }
+        if !has {
+            continue;
+        }
+        if data.trim() == "[DONE]" {
+            return Some(Ok(()));
+        }
+        return Some(match serde_json::from_str::<Value>(&data) {
+            Ok(v) if v.get("error").is_some() || v.get("type").and_then(|t| t.as_str()) == Some("error") => Err(format!("ошибка в потоке: {}", data.chars().take(120).collect::<String>())),
+            _ => Ok(()),
+        });
+    }
+    let t = text.trim_start();
+    if t.starts_with('{') {
+        if let Ok(v) = serde_json::from_str::<Value>(t) {
+            return Some(if v.get("error").is_some() { Err("ошибка вместо потока".into()) } else { Ok(()) });
+        }
+    }
+    None
+}
+
+async fn first_event(resp: reqwest::Response, wait: Duration) -> Result<Response, String> {
+    let ctype = resp.headers().get(header::CONTENT_TYPE).cloned();
+    let mut stream = resp.bytes_stream();
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        match verdict(&buf) {
+            Some(Ok(())) => break,
+            Some(Err(r)) => return Err(r),
+            None => {}
+        }
+        if buf.len() > (1 << 20) {
+            break;
+        }
+        match tokio::time::timeout(wait, stream.next()).await {
+            Err(_) => return Err("нет первого события вовремя".into()),
+            Ok(None) => {
+                if buf.is_empty() {
+                    return Err("пустой ответ".into());
+                }
+                break;
+            }
+            Ok(Some(Err(e))) => return Err(e.to_string()),
+            Ok(Some(Ok(chunk))) => buf.extend_from_slice(&chunk),
+        }
+    }
+    let first = Bytes::from(buf);
+    let rest = stream.map(|r| r.map_err(std::io::Error::other));
+    let body = futures_util::stream::once(async move { Ok::<Bytes, std::io::Error>(first) }).chain(rest);
+    let mut b = Response::builder().status(200).header(header::CACHE_CONTROL, "no-cache");
+    b = match ctype {
+        Some(c) => b.header(header::CONTENT_TYPE, c),
+        None => b.header(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream")),
+    };
+    Ok(b.body(Body::from_stream(body)).unwrap())
+}
+
+async fn handle(s: Arc<Inner>, h: HeaderMap, body: Bytes, kind: Kind) -> Response {
+    if let Err(r) = check(&s, &h, kind) {
+        return r;
+    }
+    let parsed: Value = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(_) => return error_resp(kind, 400, "тело запроса не JSON"),
+    };
+    let obj = match parsed.as_object() {
+        Some(o) => o.clone(),
+        None => return error_resp(kind, 400, "тело запроса не объект"),
+    };
+    let stream = obj.get("stream").and_then(|v| v.as_bool()).unwrap_or(false);
+    if quota(&s).await == Some(0) {
+        return error_resp(kind, 429, "Бесплатные запросы на сегодня закончились. Они обновятся завтра (счётчик по UTC).");
+    }
+    let url = format!("{}/{}", s.cfg.upstream, if kind == Kind::OpenAi { "chat/completions" } else { "messages" });
+    let candidates = {
+        let st = s.cfg.store.load();
+        let chain = s.chain.read().await.clone();
+        chain::available(&chain, &st, now_secs())
+    };
+    if candidates.is_empty() {
+        return error_resp(kind, 503, "Все бесплатные модели сейчас на паузе после сбоев. Подождите несколько минут и повторите.");
+    }
+    let mut tried = 0usize;
+    let mut last_reason = String::new();
+    for model in candidates {
+        if tried >= s.cfg.attempts {
+            break;
+        }
+        tried += 1;
+        if !chain::is_allowed_model(&model) {
+            continue; // последняя защита: платная модель наружу не уходит
+        }
+        let up_body = rebuild(kind, &obj, &model);
+        let t0 = Instant::now();
+        let mut req = s.client.post(&url).bearer_auth(&s.cfg.key).header("X-Title", "Steam Workers").json(&up_body);
+        if kind == Kind::Anthropic {
+            let ver = h.get("anthropic-version").and_then(|v| v.to_str().ok()).unwrap_or("2023-06-01").to_string();
+            req = req.header("anthropic-version", ver);
+        }
+        let sent = tokio::time::timeout(s.cfg.first_byte_timeout, req.send()).await;
+        let resp = match sent {
+            Err(_) => {
+                last_reason = "таймаут".into();
+                ledger(&s, &model, 0, false, t0.elapsed().as_secs_f64());
+                mark(&s, &model, None, false);
+                continue;
+            }
+            Ok(Err(e)) => {
+                last_reason = e.to_string();
+                ledger(&s, &model, 0, false, t0.elapsed().as_secs_f64());
+                mark(&s, &model, None, false);
+                continue;
+            }
+            Ok(Ok(r)) => r,
+        };
+        let status = resp.status();
+        let code = status.as_u16();
+        if code == 429 {
+            last_reason = "лимит модели".into();
+            ledger(&s, &model, code, false, t0.elapsed().as_secs_f64());
+            mark(&s, &model, Some(1800.0), false);
+            continue;
+        }
+        if matches!(code, 401 | 402 | 403) {
+            // проблема с самим ключом или счётом: перебор моделей не поможет
+            let text = resp.text().await.unwrap_or_default();
+            ledger(&s, &model, code, false, t0.elapsed().as_secs_f64());
+            return error_resp(kind, code, &format!("OpenRouter отказал: {}", text.chars().take(200).collect::<String>()));
+        }
+        if !status.is_success() {
+            last_reason = format!("ответ {}", code);
+            ledger(&s, &model, code, false, t0.elapsed().as_secs_f64());
+            mark(&s, &model, None, false);
+            continue;
+        }
+        if stream {
+            match first_event(resp, s.cfg.first_byte_timeout).await {
+                Ok(r) => {
+                    ledger(&s, &model, 200, true, t0.elapsed().as_secs_f64());
+                    mark(&s, &model, None, true);
+                    return r;
+                }
+                Err(reason) => {
+                    last_reason = reason;
+                    ledger(&s, &model, 200, false, t0.elapsed().as_secs_f64());
+                    mark(&s, &model, None, false);
+                    continue;
+                }
+            }
+        } else {
+            let ctype = resp.headers().get(header::CONTENT_TYPE).cloned();
+            let bytes = match tokio::time::timeout(s.cfg.first_byte_timeout * 3, resp.bytes()).await {
+                Ok(Ok(b)) => b,
+                _ => {
+                    last_reason = "не дочитан ответ".into();
+                    ledger(&s, &model, 200, false, t0.elapsed().as_secs_f64());
+                    mark(&s, &model, None, false);
+                    continue;
+                }
+            };
+            let good = !bytes.is_empty() && serde_json::from_slice::<Value>(&bytes).map(|v| v.get("error").is_none()).unwrap_or(false);
+            if !good {
+                last_reason = "пустой или ошибочный ответ".into();
+                ledger(&s, &model, 200, false, t0.elapsed().as_secs_f64());
+                mark(&s, &model, None, false);
+                continue;
+            }
+            ledger(&s, &model, 200, true, t0.elapsed().as_secs_f64());
+            mark(&s, &model, None, true);
+            let mut b = Response::builder().status(200);
+            b = b.header(header::CONTENT_TYPE, ctype.unwrap_or(HeaderValue::from_static("application/json")));
+            return b.body(Body::from(bytes)).unwrap();
+        }
+    }
+    let _ = StatusCode::BAD_GATEWAY;
+    error_resp(kind, 502, &format!("Все бесплатные модели сейчас недоступны ({}). Подождите минуту и повторите.", last_reason))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::extract::State as AState;
+    use std::collections::HashMap;
+
+    #[derive(Clone, Copy)]
+    enum B {
+        Ok,
+        Err429,
+        Err500,
+        Empty,
+        ErrEvent,
+    }
+
+    struct Fake {
+        beh: Mutex<HashMap<String, B>>,
+        seen: Mutex<Vec<(String, Value)>>,
+    }
+
+    async fn fake_h(AState(f): AState<Arc<Fake>>, uri: axum::http::Uri, body: Bytes) -> Response {
+        let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let model = v["model"].as_str().unwrap_or("").to_string();
+        f.seen.lock().unwrap().push((uri.path().to_string(), v.clone()));
+        let b = f.beh.lock().unwrap().get(&model).copied().unwrap_or(B::Ok);
+        let stream = v["stream"].as_bool().unwrap_or(false);
+        let sse = |t: String| Response::builder().status(200).header(header::CONTENT_TYPE, "text/event-stream").body(Body::from(t)).unwrap();
+        match b {
+            B::Err429 => json_resp(429, json!({"error": {"message": "rate"}})),
+            B::Err500 => json_resp(500, json!({"error": {"message": "boom"}})),
+            B::Empty => Response::builder().status(200).body(Body::empty()).unwrap(),
+            B::ErrEvent => sse("data: {\"error\":{\"message\":\"x\"}}\n\n".into()),
+            B::Ok => {
+                if stream {
+                    sse(format!(": OPENROUTER PROCESSING\n\ndata: {{\"model\":\"{}\",\"choices\":[{{\"delta\":{{\"content\":\"hi\"}}}}]}}\n\ndata: [DONE]\n\n", model))
+                } else {
+                    json_resp(200, json!({"id": "1", "model": model, "choices": [{"message": {"content": "hi"}}]}))
+                }
+            }
+        }
+    }
+
+    async fn spawn_fake(beh: Vec<(&str, B)>) -> (u16, Arc<Fake>) {
+        let fake = Arc::new(Fake { beh: Mutex::new(beh.into_iter().map(|(k, v)| (k.to_string(), v)).collect()), seen: Mutex::new(vec![]) });
+        let app = Router::new().route("/chat/completions", post(fake_h)).route("/messages", post(fake_h)).with_state(fake.clone());
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        (port, fake)
+    }
+
+    struct Env {
+        port: u16,
+        token: String,
+        store: Store,
+        _dir: tempfile::TempDir,
+        fake: Arc<Fake>,
+    }
+
+    async fn setup(beh: Vec<(&str, B)>, chain: Vec<&str>) -> Env {
+        let (up, fake) = spawn_fake(beh).await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        let cfg = RouterConfig {
+            upstream: format!("http://127.0.0.1:{}", up),
+            key: "real-key".into(),
+            token: "local-token".into(),
+            store: store.clone(),
+            ledger: dir.path().join("ledger.jsonl"),
+            chain_file: None,
+            check_quota: false,
+            attempts: 4,
+            first_byte_timeout: Duration::from_secs(5),
+        };
+        let (inner, listener) = bind(cfg, chain.into_iter().map(String::from).collect()).await.unwrap();
+        let port = inner.port.load(Ordering::Relaxed);
+        tokio::spawn(async move { run(inner, listener).await.unwrap() });
+        Env { port, token: "local-token".into(), store, _dir: dir, fake }
+    }
+
+    async fn post_chat(e: &Env, stream: bool) -> (u16, String) {
+        let c = reqwest::Client::new();
+        let r = c
+            .post(format!("http://127.0.0.1:{}/v1/chat/completions", e.port))
+            .bearer_auth(&e.token)
+            .json(&json!({"model": "free-auto", "messages": [{"role": "user", "content": "x"}], "stream": stream,
+                          "plugins": [{"id": "web"}], "models": ["paid/model"], "provider": {"order": ["x"]}, "transforms": ["middle-out"]}))
+            .send()
+            .await
+            .unwrap();
+        (r.status().as_u16(), r.text().await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn falls_back_on_429_and_sets_cooldown() {
+        let e = setup(vec![("a:free", B::Err429)], vec!["a:free", "b:free"]).await;
+        let (code, body) = post_chat(&e, false).await;
+        assert_eq!(code, 200);
+        assert!(body.contains("b:free"));
+        assert!(e.store.load().cooldown.get("a:free").copied().unwrap_or(0.0) > now_secs() + 1000.0, "429 даёт паузу около 30 минут");
+    }
+
+    #[tokio::test]
+    async fn falls_back_on_500_empty_and_error_event() {
+        for bad in [B::Err500, B::Empty] {
+            let e = setup(vec![("a:free", bad)], vec!["a:free", "b:free"]).await;
+            let (code, body) = post_chat(&e, false).await;
+            assert_eq!((code, body.contains("b:free")), (200, true));
+        }
+        let e = setup(vec![("a:free", B::ErrEvent)], vec!["a:free", "b:free"]).await;
+        let (code, body) = post_chat(&e, true).await;
+        assert_eq!(code, 200);
+        assert!(body.contains("b:free") && !body.contains("\"error\""), "ошибка в потоке не доходит до клиента: {}", body);
+    }
+
+    #[tokio::test]
+    async fn stream_passthrough_skips_keepalive_comment() {
+        let e = setup(vec![], vec!["a:free"]).await;
+        let (code, body) = post_chat(&e, true).await;
+        assert_eq!(code, 200);
+        assert!(body.contains("OPENROUTER PROCESSING") && body.contains("[DONE]"));
+    }
+
+    #[tokio::test]
+    async fn all_models_fail_gives_502_with_cap() {
+        let e = setup(vec![("a:free", B::Err500), ("b:free", B::Err500), ("c:free", B::Err500), ("d:free", B::Err500), ("e:free", B::Err500)], vec!["a:free", "b:free", "c:free", "d:free", "e:free"]).await;
+        let (code, body) = post_chat(&e, false).await;
+        assert_eq!(code, 502);
+        assert!(body.contains("недоступны"));
+        assert_eq!(e.fake.seen.lock().unwrap().len(), 4, "не больше 4 попыток");
+    }
+
+    #[tokio::test]
+    async fn paid_fields_are_stripped_and_model_rewritten() {
+        let e = setup(vec![], vec!["a:free"]).await;
+        let _ = post_chat(&e, false).await;
+        let seen = e.fake.seen.lock().unwrap();
+        let (path, v) = &seen[0];
+        assert_eq!(path, "/chat/completions");
+        assert_eq!(v["model"], "a:free");
+        for k in ["plugins", "models", "provider", "transforms"] {
+            assert!(v.get(k).is_none(), "{} должно быть вырезано", k);
+        }
+    }
+
+    #[tokio::test]
+    async fn anthropic_route_drops_server_tools_and_forwards() {
+        let e = setup(vec![], vec!["a:free"]).await;
+        let c = reqwest::Client::new();
+        let r = c
+            .post(format!("http://127.0.0.1:{}/v1/messages?beta=true", e.port))
+            .header("x-api-key", &e.token)
+            .json(&json!({"model": "free-auto", "max_tokens": 10, "messages": [{"role": "user", "content": "x"}], "stream": false,
+                          "tools": [{"type": "web_search_20250305", "name": "web_search"}, {"name": "f", "input_schema": {"type": "object"}}],
+                          "context_management": {"edits": []}, "output_config": {}}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status().as_u16(), 200);
+        let seen = e.fake.seen.lock().unwrap();
+        let (path, v) = &seen[0];
+        assert_eq!(path, "/messages");
+        assert_eq!(v["tools"].as_array().unwrap().len(), 1);
+        assert!(v.get("context_management").is_none() && v.get("output_config").is_none());
+    }
+
+    #[tokio::test]
+    async fn rejects_missing_wrong_token_origin_and_bad_host() {
+        let e = setup(vec![], vec!["a:free"]).await;
+        let url = format!("http://127.0.0.1:{}/v1/chat/completions", e.port);
+        let body = json!({"model": "free-auto", "messages": []});
+        let c = reqwest::Client::new();
+        assert_eq!(c.post(&url).json(&body).send().await.unwrap().status(), 401);
+        assert_eq!(c.post(&url).bearer_auth("wrong").json(&body).send().await.unwrap().status(), 401);
+        assert_eq!(c.post(&url).bearer_auth(&e.token).header("Origin", "http://evil.example").json(&body).send().await.unwrap().status(), 403);
+        assert_eq!(c.post(&url).bearer_auth(&e.token).header("Host", "evil.example").json(&body).send().await.unwrap().status(), 403);
+        assert_eq!(c.get(format!("http://127.0.0.1:{}/v1/models", e.port)).bearer_auth(&e.token).send().await.unwrap().status(), 200);
+        assert_eq!(c.get(format!("http://127.0.0.1:{}/other", e.port)).bearer_auth(&e.token).send().await.unwrap().status(), 404);
+    }
+
+    #[tokio::test]
+    async fn expired_cooldown_makes_model_usable_again() {
+        let e = setup(vec![], vec!["a:free", "b:free"]).await;
+        e.store.update(|st| { st.cooldown.insert("a:free".into(), now_secs() + 1000.0); }).unwrap();
+        let (_, body) = post_chat(&e, false).await;
+        assert!(body.contains("b:free"));
+        e.store.update(|st| { st.cooldown.insert("a:free".into(), now_secs() - 1.0); }).unwrap();
+        let (_, body) = post_chat(&e, false).await;
+        assert!(body.contains("a:free"));
+    }
+}

@@ -1,0 +1,270 @@
+//! Запуск программ для кода через локальный роутер: OpenCode Desktop (окно) и Claude Code (в терминале), в изолированной среде.
+use crate::errors::{refused, SwError};
+use crate::router::{self, Inner, RouterConfig, VIRTUAL_MODEL};
+use crate::state::Store;
+use crate::{chain, keystore, openrouter, paths};
+use base64::Engine;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Предельный расход ключа, при котором разрешено запускать агентов: агент работает от того же пользователя и мог бы прочитать ключ.
+pub const MAX_AGENT_KEY_LIMIT: f64 = 0.5;
+
+pub struct Running {
+    pub inner: Arc<Inner>,
+    pub port: u16,
+    pub token: String,
+}
+
+pub fn random_token() -> String {
+    let bytes: [u8; 32] = rand::random();
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Ключ есть, предохранитель не сработал, лимит ключа не больше $0.5.
+pub async fn check_ready(require_limit: bool) -> anyhow::Result<(String, openrouter::KeyInfo)> {
+    let key = match keystore::get_key() {
+        Some(k) => k,
+        None => return refused("Ключ OpenRouter не найден. Сохраните его: steam-workers key-set"),
+    };
+    if Store::new(paths::state_file()).load().halt {
+        return Err(SwError::Halted("Предохранитель сработал: раньше зафиксирован расход ключа. Разбор в state.json.".into()).into());
+    }
+    let c = openrouter::client();
+    let info = openrouter::key_info(&c, &openrouter::upstream_base(), &key).await?;
+    if require_limit {
+        match info.limit {
+            Some(l) if l <= MAX_AGENT_KEY_LIMIT => {}
+            _ => {
+                return refused(format!(
+                    "У ключа нет лимита трат не выше ${}. Агент работает от вашего пользователя и мог бы прочитать ключ, поэтому лимит обязателен: \
+                     создайте на openrouter.ai/settings/keys ключ с Credit limit 0.5 и сохраните его: steam-workers key-set",
+                    MAX_AGENT_KEY_LIMIT
+                ))
+            }
+        }
+    }
+    Ok((key, info))
+}
+
+pub async fn start_router(key: String) -> anyhow::Result<Running> {
+    paths::ensure()?;
+    let cfg = RouterConfig {
+        upstream: openrouter::upstream_base(),
+        key,
+        token: random_token(),
+        store: Store::new(paths::state_file()),
+        ledger: paths::ledger_file(),
+        chain_file: Some(paths::chain_file()),
+        check_quota: true,
+        attempts: 4,
+        first_byte_timeout: Duration::from_secs(60),
+    };
+    let cached: Vec<String> = std::fs::read_to_string(paths::chain_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| chain::PREFERRED.iter().map(|s| s.to_string()).collect());
+    let token = cfg.token.clone();
+    let (inner, listener) = router::bind(cfg, cached).await?;
+    let port = inner.port.load(std::sync::atomic::Ordering::Relaxed);
+    let n = router::refresh_chain(&inner).await;
+    eprintln!("Роутер: 127.0.0.1:{} · бесплатных моделей в цепочке: {}", port, n);
+    let i2 = inner.clone();
+    tokio::spawn(async move {
+        let _ = router::run(i2, listener).await;
+    });
+    let i3 = inner.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(30 * 60)).await;
+            router::refresh_chain(&i3).await;
+        }
+    });
+    Ok(Running { inner, port, token })
+}
+
+// ---------- конфигурации ----------
+pub fn opencode_config(port: u16, token: &str) -> Value {
+    json!({
+        "$schema": "https://opencode.ai/config.json",
+        "model": format!("steamworkers/{}", VIRTUAL_MODEL),
+        "small_model": format!("steamworkers/{}", VIRTUAL_MODEL),
+        "enabled_providers": ["steamworkers"],
+        "providers": {"steamworkers": {
+            "name": "Steam Workers", "package": "@ai-sdk/openai-compatible",
+            "settings": {"baseURL": format!("http://127.0.0.1:{}/v1", port), "apiKey": token},
+            "models": {VIRTUAL_MODEL: {"name": "Free (auto)"}}
+        }}
+    })
+}
+
+pub fn claude_env(port: u16, token: &str) -> Vec<(String, String)> {
+    let m = VIRTUAL_MODEL.to_string();
+    let mut v = vec![
+        ("CLAUDE_CONFIG_DIR".to_string(), paths::cc_config().display().to_string()),
+        ("ANTHROPIC_BASE_URL".to_string(), format!("http://127.0.0.1:{}", port)),
+        ("ANTHROPIC_AUTH_TOKEN".to_string(), token.to_string()),
+        ("ANTHROPIC_API_KEY".to_string(), String::new()),
+        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".to_string(), "1".to_string()),
+        ("DISABLE_AUTOUPDATER".to_string(), "1".to_string()),
+    ];
+    for k in ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"] {
+        v.push((k.to_string(), m.clone()));
+    }
+    v
+}
+
+/// Минимальная среда агента с чужой домашней папкой: личные файлы и правила пользователя не подхватываются.
+pub fn isolated_env(gui: bool) -> Vec<(String, String)> {
+    let home = paths::agent_home().display().to_string();
+    let get = |k: &str| std::env::var(k).unwrap_or_default();
+    let mut v = vec![
+        ("HOME".to_string(), home.clone()),
+        ("PATH".to_string(), get("PATH")),
+        ("LANG".to_string(), std::env::var("LANG").unwrap_or_else(|_| "en_US.UTF-8".into())),
+        ("TERM".to_string(), std::env::var("TERM").unwrap_or_else(|_| "xterm-256color".into())),
+    ];
+    if cfg!(windows) {
+        v.push(("USERPROFILE".into(), home.clone()));
+        v.push(("APPDATA".into(), format!("{}\\AppData\\Roaming", home)));
+        v.push(("LOCALAPPDATA".into(), format!("{}\\AppData\\Local", home)));
+        for k in ["SystemRoot", "COMSPEC", "PATHEXT", "TEMP", "TMP", "ProgramFiles", "ProgramData", "windir"] {
+            if let Ok(val) = std::env::var(k) {
+                v.push((k.into(), val));
+            }
+        }
+    }
+    if gui && cfg!(target_os = "linux") {
+        for k in ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] {
+            if let Ok(val) = std::env::var(k) {
+                v.push((k.into(), val));
+            }
+        }
+    }
+    v
+}
+
+fn opencode_env() -> Vec<(String, String)> {
+    let mut v = isolated_env(true);
+    for (k, p) in [("XDG_CONFIG_HOME", paths::oc_config()), ("XDG_DATA_HOME", paths::oc_data()), ("XDG_STATE_HOME", paths::oc_data()), ("XDG_CACHE_HOME", paths::oc_data())] {
+        v.push((k.to_string(), p.display().to_string()));
+    }
+    v.push(("OPENCODE_DISABLE_CLAUDE_CODE".into(), "1".into()));
+    v.push(("OPENCODE_DISABLE_AUTOUPDATE".into(), "1".into()));
+    v
+}
+
+// ---------- поиск программ ----------
+pub fn opencode_desktop() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("OPENCODE_DESKTOP_PATH") {
+        if std::path::Path::new(&p).exists() {
+            return Some(PathBuf::from(p));
+        }
+    }
+    let home = directories::UserDirs::new().map(|u| u.home_dir().to_path_buf());
+    let mut c: Vec<PathBuf> = vec![PathBuf::from("/Applications/OpenCode.app/Contents/MacOS/OpenCode")];
+    if let Some(h) = &home {
+        c.push(h.join("Applications/OpenCode.app/Contents/MacOS/OpenCode"));
+    }
+    if let Ok(l) = std::env::var("LOCALAPPDATA") {
+        c.push(PathBuf::from(l).join("Programs/OpenCode/OpenCode.exe"));
+    }
+    if let Ok(p) = std::env::var("ProgramFiles") {
+        c.push(PathBuf::from(p).join("OpenCode/OpenCode.exe"));
+    }
+    c.push(PathBuf::from("/opt/OpenCode/opencode-desktop"));
+    c.push(PathBuf::from("/usr/bin/opencode-desktop"));
+    c.into_iter().find(|p| p.exists())
+}
+
+pub fn opencode_cli() -> Option<PathBuf> {
+    which("opencode").or_else(|| which("opencode-cli")).or_else(|| {
+        let p = PathBuf::from("/Applications/OpenCode.app/Contents/Resources/opencode-cli");
+        p.exists().then_some(p)
+    })
+}
+
+pub fn which(name: &str) -> Option<PathBuf> {
+    let exts: Vec<&str> = if cfg!(windows) { vec![".exe", ".cmd", ".bat", ""] } else { vec![""] };
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths).find_map(|d| exts.iter().map(|e| d.join(format!("{}{}", name, e))).find(|p| p.is_file()))
+    })
+}
+
+pub fn claude_bin() -> Option<PathBuf> {
+    which("claude").or_else(|| {
+        let p = directories::UserDirs::new()?.home_dir().join(".local/bin/claude");
+        p.exists().then_some(p)
+    })
+}
+
+fn desktop_running(exe: &std::path::Path) -> bool {
+    if cfg!(windows) {
+        let name = exe.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        Command::new("tasklist").args(["/FI", &format!("IMAGENAME eq {}", name)]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains(&name.to_lowercase())).unwrap_or(false)
+    } else {
+        Command::new("pgrep").arg("-f").arg(exe).output().map(|o| o.status.success()).unwrap_or(false)
+    }
+}
+
+/// Запускает программу для кода и держит роутер, пока она работает. После закрытия сверяет расход ключа.
+pub async fn launch(target: &str) -> anyhow::Result<()> {
+    paths::ensure()?;
+    let (key, info) = check_ready(true).await?;
+    let store = Store::new(paths::state_file());
+    store.update(|s| {
+        if s.usage_baseline.is_none() {
+            s.usage_baseline = Some(info.usage);
+        }
+    })?;
+    let run = start_router(key.clone()).await?;
+    let status = match target {
+        "opencode" => {
+            let exe = opencode_desktop().ok_or_else(|| SwError::Missing("OpenCode Desktop не найден. Установите его с https://opencode.ai и повторите.".into()))?;
+            if desktop_running(&exe) {
+                return refused("OpenCode уже запущен. Закройте его полностью (Cmd+Q на Mac, Alt+F4 в Windows) и запустите снова: иначе второй запуск отдаст управление первому и наши настройки не подхватятся.");
+            }
+            let cfg_dir = paths::oc_config().join("opencode");
+            std::fs::create_dir_all(&cfg_dir)?;
+            std::fs::write(cfg_dir.join("opencode.json"), serde_json::to_string_pretty(&opencode_config(run.port, &run.token))?)?;
+            let mut child = Command::new(&exe)
+                .arg(paths::sandbox_dir())
+                .env_clear()
+                .envs(opencode_env())
+                .current_dir(paths::sandbox_dir())
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?;
+            eprintln!("OpenCode запущен. Роутер работает, пока окно открыто. Закройте OpenCode, чтобы завершить.");
+            tokio::task::spawn_blocking(move || child.wait()).await??
+        }
+        "claude" => {
+            let exe = claude_bin().ok_or_else(|| SwError::Missing("Claude Code не найден. Установите: https://claude.com/claude-code".into()))?;
+            std::fs::create_dir_all(paths::cc_config())?;
+            let mut cmd = Command::new(&exe);
+            cmd.env_clear().envs(isolated_env(false)).envs(claude_env(run.port, &run.token)).current_dir(paths::sandbox_dir());
+            if let Some(h) = directories::UserDirs::new() {
+                let egm = h.home_dir().join(".claude/plugins/marketplaces/egm");
+                if egm.join("plugin.json").exists() {
+                    cmd.arg("--plugin-dir").arg(egm);
+                }
+            }
+            let mut child = cmd.spawn()?;
+            tokio::task::spawn_blocking(move || child.wait()).await??
+        }
+        other => return refused(format!("Неизвестная программа: {} (допустимо: opencode, claude)", other)),
+    };
+    eprintln!("Программа закрыта ({}). Жду 45 секунд: счётчик расхода обновляется с задержкой.", status);
+    tokio::time::sleep(Duration::from_secs(45)).await;
+    let after = openrouter::key_info(&openrouter::client(), &openrouter::upstream_base(), &key).await?;
+    let st = store.load();
+    let base = st.usage_baseline.unwrap_or(info.usage);
+    if after.usage - base > 1e-9 {
+        store.update(|s| s.halt = true)?;
+        return Err(SwError::Halted(format!("Расход ключа вырос на ${:.6}. Всё остановлено ради вашей безопасности.", after.usage - base)).into());
+    }
+    eprintln!("Расход за сессию: 0.");
+    let _ = run.inner;
+    Ok(())
+}
