@@ -34,6 +34,11 @@ const natives: BunPlugin = {
       loader: "js",
     }))
     build.onLoad({ filter: /machine[/\\]iroh-binding\.ts$/ }, () => ({ contents: `export default async () => undefined`, loader: "js" }))
+    // Bun теряет `export * from "ws"` в этом модуле (то же делает build.ts OpenCode): перечисляем имена явно
+    build.onLoad({ filter: /platform-node-shared[/\\]dist[/\\]NodeWS\.js$/ }, () => ({
+      contents: 'export { createWebSocketStream, extension, Receiver, Sender, subprotocol, WebSocket, WebSocketServer } from "ws"',
+      loader: "js",
+    }))
     build.onLoad({ filter: /persistent-pty[/\\]pty-binding\.ts$/ }, () => ({ contents: `export default undefined`, loader: "js" }))
   },
 }
