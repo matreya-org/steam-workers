@@ -61,7 +61,9 @@ pub async fn start_router(key: String) -> anyhow::Result<Running> {
         chain_file: Some(paths::chain_file()),
         check_quota: true,
         attempts: 4,
-        first_byte_timeout: Duration::from_secs(60),
+        first_byte_timeout: Duration::from_secs(20),
+        first_event_timeout: Duration::from_secs(20),
+        total_budget: Duration::from_secs(70),
     };
     let cached: Vec<String> = std::fs::read_to_string(paths::chain_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| chain::PREFERRED.iter().map(|s| s.to_string()).collect());
     let token = cfg.token.clone();

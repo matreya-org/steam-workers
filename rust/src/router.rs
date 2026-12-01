@@ -38,7 +38,12 @@ pub struct RouterConfig {
     pub chain_file: Option<PathBuf>,
     pub check_quota: bool,
     pub attempts: usize,
+    /// Сколько ждать заголовки ответа от модели.
     pub first_byte_timeout: Duration,
+    /// Сколько всего ждать первое настоящее событие потока от одной модели (считается с начала попытки: пинги-комментарии срок не продлевают).
+    pub first_event_timeout: Duration,
+    /// Общий срок на весь запрос: после него новые модели не пробуем, клиент получает ошибку и повторяет сам.
+    pub total_budget: Duration,
 }
 
 pub struct Inner {
@@ -265,7 +270,7 @@ fn verdict(buf: &[u8]) -> Option<Result<(), String>> {
     None
 }
 
-async fn first_event(resp: reqwest::Response, wait: Duration) -> Result<Response, String> {
+async fn first_event(resp: reqwest::Response, deadline: tokio::time::Instant) -> Result<Response, String> {
     let ctype = resp.headers().get(header::CONTENT_TYPE).cloned();
     let mut stream = resp.bytes_stream();
     let mut buf: Vec<u8> = Vec::new();
@@ -278,7 +283,8 @@ async fn first_event(resp: reqwest::Response, wait: Duration) -> Result<Response
         if buf.len() > (1 << 20) {
             break;
         }
-        match tokio::time::timeout(wait, stream.next()).await {
+        // срок общий, а не на каждый кусок: бесплатные модели часто шлют только пинги OPENROUTER PROCESSING и ничего больше
+        match tokio::time::timeout_at(deadline, stream.next()).await {
             Err(_) => return Err("нет первого события вовремя".into()),
             Ok(None) => {
                 if buf.is_empty() {
@@ -331,8 +337,13 @@ async fn handle(s: Arc<Inner>, h: HeaderMap, body: Bytes, kind: Kind) -> Respons
     }
     let mut tried = 0usize;
     let mut last_reason = String::new();
+    let started = Instant::now();
     for model in candidates {
         if tried >= s.cfg.attempts {
+            break;
+        }
+        if tried > 0 && started.elapsed() >= s.cfg.total_budget {
+            last_reason = format!("{}; общий срок {} с вышел", last_reason, s.cfg.total_budget.as_secs());
             break;
         }
         tried += 1;
@@ -383,7 +394,7 @@ async fn handle(s: Arc<Inner>, h: HeaderMap, body: Bytes, kind: Kind) -> Respons
             continue;
         }
         if stream {
-            match first_event(resp, s.cfg.first_byte_timeout).await {
+            match first_event(resp, tokio::time::Instant::from_std(t0 + s.cfg.first_event_timeout)).await {
                 Ok(r) => {
                     ledger(&s, &model, 200, true, t0.elapsed().as_secs_f64());
                     mark(&s, &model, None, true);
@@ -398,7 +409,7 @@ async fn handle(s: Arc<Inner>, h: HeaderMap, body: Bytes, kind: Kind) -> Respons
             }
         } else {
             let ctype = resp.headers().get(header::CONTENT_TYPE).cloned();
-            let bytes = match tokio::time::timeout(s.cfg.first_byte_timeout * 3, resp.bytes()).await {
+            let bytes = match tokio::time::timeout(s.cfg.first_event_timeout * 3, resp.bytes()).await {
                 Ok(Ok(b)) => b,
                 _ => {
                     last_reason = "не дочитан ответ".into();
@@ -438,6 +449,10 @@ mod tests {
         Err500,
         Empty,
         ErrEvent,
+        /// только пинги-комментарии, ни одного настоящего события (так виснут перегруженные бесплатные модели)
+        Pings,
+        /// заголовки пришли, дальше тишина
+        Silent,
     }
 
     struct Fake {
@@ -457,6 +472,17 @@ mod tests {
             B::Err500 => json_resp(500, json!({"error": {"message": "boom"}})),
             B::Empty => Response::builder().status(200).body(Body::empty()).unwrap(),
             B::ErrEvent => sse("data: {\"error\":{\"message\":\"x\"}}\n\n".into()),
+            B::Pings => {
+                let st = futures_util::stream::unfold((), |_| async {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    Some((Ok::<Bytes, std::io::Error>(Bytes::from_static(b": OPENROUTER PROCESSING\n\n")), ()))
+                });
+                Response::builder().status(200).header(header::CONTENT_TYPE, "text/event-stream").body(Body::from_stream(st)).unwrap()
+            }
+            B::Silent => {
+                let st = futures_util::stream::pending::<Result<Bytes, std::io::Error>>();
+                Response::builder().status(200).header(header::CONTENT_TYPE, "text/event-stream").body(Body::from_stream(st)).unwrap()
+            }
             B::Ok => {
                 if stream {
                     sse(format!(": OPENROUTER PROCESSING\n\ndata: {{\"model\":\"{}\",\"choices\":[{{\"delta\":{{\"content\":\"hi\"}}}}]}}\n\ndata: [DONE]\n\n", model))
@@ -498,6 +524,8 @@ mod tests {
             check_quota: false,
             attempts: 4,
             first_byte_timeout: Duration::from_secs(5),
+            first_event_timeout: Duration::from_secs(1),
+            total_budget: Duration::from_millis(2500),
         };
         let (inner, listener) = bind(cfg, chain.into_iter().map(String::from).collect()).await.unwrap();
         let port = inner.port.load(Ordering::Relaxed);
@@ -538,6 +566,29 @@ mod tests {
         let (code, body) = post_chat(&e, true).await;
         assert_eq!(code, 200);
         assert!(body.contains("b:free") && !body.contains("\"error\""), "ошибка в потоке не доходит до клиента: {}", body);
+    }
+
+    #[tokio::test]
+    async fn pings_only_or_silent_stream_fails_over_in_bounded_time() {
+        for bad in [B::Pings, B::Silent] {
+            let e = setup(vec![("a:free", bad)], vec!["a:free", "b:free"]).await;
+            let t0 = Instant::now();
+            let (code, body) = post_chat(&e, true).await;
+            assert_eq!(code, 200);
+            assert!(body.contains("b:free"), "ответила следующая модель: {}", body);
+            assert!(t0.elapsed() < Duration::from_secs(4), "пинги не должны продлевать ожидание: {:?}", t0.elapsed());
+            assert!(e.store.load().cooldown.contains_key("a:free"), "зависшая модель уходит на паузу");
+        }
+    }
+
+    #[tokio::test]
+    async fn total_budget_stops_the_search_and_answers_with_an_error() {
+        let e = setup(vec![("a:free", B::Pings), ("b:free", B::Pings), ("c:free", B::Pings), ("d:free", B::Pings)], vec!["a:free", "b:free", "c:free", "d:free"]).await;
+        let t0 = Instant::now();
+        let (code, body) = post_chat(&e, true).await;
+        assert_eq!(code, 502, "{}", body);
+        assert!(t0.elapsed() < Duration::from_secs(5), "ответ ошибкой в пределах общего срока: {:?}", t0.elapsed());
+        assert!(e.fake.seen.lock().unwrap().len() < 4, "после общего срока новые модели не пробуем");
     }
 
     #[tokio::test]
