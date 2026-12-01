@@ -17,7 +17,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="start.py", description="Steam Workers: воркеры-исследователи на бесплатных моделях OpenRouter")
     sub = ap.add_subparsers(dest="cmd")
     s = sub.add_parser("serve"); s.add_argument("--no-open", action="store_true")
-    sub.add_parser("app"); sub.add_parser("tkcheck")
+    sub.add_parser("app"); sub.add_parser("tkcheck"); sub.add_parser("uitext")
     a = sub.add_parser("ask"); a.add_argument("question"); a.add_argument("--worker"); a.add_argument("--cross", action="store_true")
     sub.add_parser("status"); sub.add_parser("selftest"); sub.add_parser("repair"); sub.add_parser("keycheck")
     m = sub.add_parser("mcp"); m.add_argument("name")
@@ -33,11 +33,22 @@ def main(argv=None):
                     raise ImportError("Tk 8.5 на macOS рисует пустое окно")
                 from . import desktop
             except ImportError as why:
+                if getattr(why, "name", None) not in ("tkinter", "_tkinter", None):
+                    raise                      # поломка нашего модуля окна не должна прятаться за запасной страницей
                 print("Окно недоступно (%s): открываю веб-страницу" % why)
                 from . import web
                 web.serve(open_browser=True)
             else:
                 desktop.main()
+        elif cmd == "uitext":
+            from . import texts
+            for k in dir(texts):
+                v = getattr(texts, k)
+                if k.isupper() and isinstance(v, str):
+                    print(v)
+                elif k.isupper() and isinstance(v, list):
+                    for it in v:
+                        print(" — ".join(it) if isinstance(it, tuple) else it)
         elif cmd == "tkcheck":
             import tkinter
             print("Tcl/Tk", tkinter.Tcl().call("info", "patchlevel"))

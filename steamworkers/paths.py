@@ -25,6 +25,7 @@ DATA = pathlib.Path(os.environ.get("STEAMWORKERS_HOME") or (pathlib.Path.home() 
 STATE, LEDGER = DATA / "state.json", DATA / "ledger.jsonl"
 REPORTS, PUBLIC, JOBS, WORKERS = DATA / "reports", DATA / "public_materials", DATA / "jobs", DATA / "workers"
 BLOCKLIST = DATA / "blocklist.txt"
+SETTINGS = DATA / "settings.json"
 AGENT = DATA / "agent"                      # изолированная среда агентов
 AGENT_HOME, SANDBOX, RUN = AGENT / "home", AGENT / "sandbox", AGENT / "run"
 OC_CONFIG, OC_DATA, CC_CONFIG = AGENT / "oc-config", AGENT / "oc-data", AGENT / "cc-config"

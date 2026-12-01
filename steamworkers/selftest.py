@@ -131,6 +131,27 @@ def run():
     check("окно: подсказка, когда ключа нет", "не залит" in st_none)
     check("macOS со старым Tk 8.5 окно не открывает (пустое окно), с Tk 8.6 открывает",
           not osutil.tk_usable("darwin", "8.5.9") and osutil.tk_usable("darwin", "8.6.15") and osutil.tk_usable("win32", "8.6.13") and osutil.tk_usable("linux", "8.6.14"))
+    from . import simple_logic as SL, texts as TX
+    sample = "**Ответ** (m/x:free): Лимит 0.5.\n\n| Утверждение | Подтверждено текстом | Уверенность | Из памяти |\n|---|---|---|---|\n| Лимит 0.5 | да | 1.0 | нет |\n\n## Ход работы\n\n| Модель | Итог |\n|---|---|\n| m | ответ принят |\n"
+    rr = SL.render_report(sample)
+    check("простой отчёт: ответ и пометка подтверждения", rr.startswith("Ответ: Лимит 0.5.") and "есть в ваших файлах: да" in rr and "ответ принят" not in rr)
+    ok_lines = SL.status_lines({"key": True, "key_limit": 0.5, "max_limit": 0.5, "workers": [{"name": "my-docs", "files": 2}]})
+    bad_lines = SL.status_lines({"key": True, "key_limit": None, "max_limit": 0.5, "halt": True, "workers": []})
+    check("простой статус: всё хорошо и всё плохо", all(k != "bad" for k, _ in ok_lines) and sum(1 for k, _ in bad_lines if k == "bad") == 2)
+    check("простые тексты: технические отказы переводятся",
+          "шаг 1" in TX.plain_error("Ключ OpenRouter не найден. Вставь").lower() and "Credit limit" in TX.plain_error("У ключа лимит расходов не ниже $0.5"))
+    banned = ("воркер", "mcp", "api", "агент", "двигатель", "предохранител", "песочниц", "keyring", "egm")
+    alltext = " ".join(str(getattr(TX, k)).lower() for k in dir(TX) if k.isupper())
+    check("в простых текстах нет жаргона: " + ", ".join(w for w in banned if w in alltext), not [w for w in banned if w in alltext])
+    k1, e1 = SL.clean_key('  "sk-or-v1-' + "a" * 64 + '"\n')
+    check("ключ: пробелы, кавычки и перенос убираются, ключ принимается", e1 is None and k1 == "sk-or-v1-" + "a" * 64)
+    check("ключ: чужой сервис, не целиком и пустое поле объясняются", "другого сервиса" in SL.clean_key("sk-proj-abc")[1]
+          and "не целиком" in SL.clean_key("sk-or-v1-abc")[1] and SL.clean_key("")[1] is not None)
+    check("статус: показывает остаток бесплатных запросов", any("осталось: 933" in t for _, t in SL.status_lines(
+        {"key": True, "key_limit": 0.5, "max_limit": 0.5, "free": {"remaining": 933}, "workers": []})))
+    sv = paths.SETTINGS
+    SL.save_settings({"consent_public": True, "autostart_ide": True, "ide": "opencode"})
+    check("настройки простого режима сохраняются", SL.load_settings()["autostart_ide"] is True and sv.exists())
     n_ok = sum(_results)
     print("%d из %d проверок" % (n_ok, len(_results)))
     return all(_results)
