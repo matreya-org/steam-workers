@@ -42,6 +42,7 @@ class MainActivity : Activity() {
         }
         col.addView(text("Steam Workers", 28f, Color.WHITE, bold = true))
         col.addView(text("OpenCode на вашем телефоне с бесплатными нейросетями. Нейросеть выбирается и меняется сама.", 15f, Color.parseColor("#B8B8B8"), top = 6))
+        col.addView(text("Лучше всего подходит для сайтов и исходного кода приложений Android: сайт сразу виден в предпросмотре. Собрать приложение Android на самом телефоне нельзя.", 14f, Color.parseColor("#8FB8CC"), top = 8))
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -56,6 +57,10 @@ class MainActivity : Activity() {
 
         primary = button("Открыть OpenCode", accent) { onPrimary() }
         col.addView(primary, lp(top = 20, h = 64))
+        col.addView(button("Предпросмотр сайта", card) {
+            if (EngineService.running) startActivity(Intent(this, PreviewActivity::class.java))
+            else setNote("Сначала откройте OpenCode: предпросмотр работает вместе с движком.")
+        }, lp(top = 10))
         col.addView(button("Остановить движок", card) {
             startService(Intent(this, EngineService::class.java).setAction(EngineService.ACTION_STOP))
         }, lp(top = 10))

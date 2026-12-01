@@ -21,6 +21,7 @@ import kotlin.concurrent.thread
 class EngineService : Service() {
     private var router: Process? = null
     private var oc: Process? = null
+    private var preview: Process? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -74,6 +75,22 @@ class EngineService : Service() {
             val rport = j.getInt("port")
             val rtoken = j.getString("token")
 
+            Engine.ensureAgentNotes(this)
+            val bin = Engine.binDir(this)
+            previewToken = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+            previewPort = freePort()
+            val ppb = ProcessBuilder("$native/${Engine.BUN}", File(Engine.ocDir(this), "preview-server.js").path)
+            ppb.environment().apply {
+                put("HOME", Engine.ocHome(this@EngineService).path)
+                put("TMPDIR", cacheDir.path)
+                put("SW_ROOT", Engine.workspace(this@EngineService).path)
+                put("SW_PREVIEW_PORT", previewPort.toString())
+                put("SW_PREVIEW_TOKEN", previewToken)
+            }
+            ppb.redirectErrorStream(true)
+            ppb.redirectOutput(File(filesDir, "preview.log"))
+            preview = ppb.start()
+
             password = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
             ocPort = freePort()
             log("запуск OpenCode на порту $ocPort")
@@ -82,6 +99,7 @@ class EngineService : Service() {
             val env = opb.environment()
             env["HOME"] = Engine.ocHome(this).path
             env["TMPDIR"] = cacheDir.path
+            env["PATH"] = bin.path + ":" + (System.getenv("PATH") ?: "/system/bin")
             env["OPENCODE_PASSWORD"] = password
             env["OPENCODE_DISABLE_AUTOUPDATE"] = "1"
             env["OPENCODE_FILEWATCHER_DISABLE"] = "1"
@@ -108,8 +126,9 @@ class EngineService : Service() {
 
     private fun shutdown() {
         running = false
-        oc?.destroy(); router?.destroy()
-        oc = null; router = null
+        oc?.destroy(); router?.destroy(); preview?.destroy()
+        oc = null; router = null; preview = null
+        previewPort = 0
         if (status.startsWith("готово")) status = "остановлен"
     }
 
@@ -125,5 +144,7 @@ class EngineService : Service() {
         @Volatile var running: Boolean = false
         @Volatile var ocPort: Int = 0
         @Volatile var password: String = ""
+        @Volatile var previewPort: Int = 0
+        @Volatile var previewToken: String = ""
     }
 }

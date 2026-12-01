@@ -34,8 +34,43 @@ object Engine {
         for (name in c.assets.list("oc") ?: emptyArray()) {
             c.assets.open("oc/$name").use { input -> File(dir, name).outputStream().use { input.copyTo(it) } }
         }
+        c.assets.open("preview-server.js").use { input -> File(dir, "preview-server.js").outputStream().use { input.copyTo(it) } }
         marker.writeText(stamp)
     }
+
+    /** Папка с короткими именами программ: `bun` и `bunx` для оболочки нейросети (ссылки на libbun.so, заново при каждом запуске). */
+    fun binDir(c: Context): File {
+        val dir = File(c.filesDir, "bin").apply { mkdirs() }
+        val target = "${c.applicationInfo.nativeLibraryDir}/$BUN"
+        for (name in listOf("bun", "bunx")) {
+            val link = File(dir, name)
+            try { link.delete(); android.system.Os.symlink(target, link.path) } catch (_: Throwable) {}
+        }
+        return dir
+    }
+
+    /** Подсказка для нейросети: что за среда, как показать сайт пользователю. Не перезаписываем, если файл уже есть (пользователь мог его править). */
+    fun ensureAgentNotes(c: Context) {
+        val f = File(workspace(c), "AGENTS.md")
+        if (f.exists()) return
+        f.writeText(AGENT_NOTES)
+    }
+
+    private const val AGENT_NOTES = """# Where you are running
+
+You run inside the Steam Workers app on an Android phone, with the free-model router. There is no desktop.
+Tools: the shell has `bun` and `bunx` (a JavaScript runtime and package manager). There is no node, git, python or compiler.
+
+## Websites (best use of this app)
+- Put each site in its own subfolder of this directory, for example `mysite/index.html`. Plain HTML, CSS and JavaScript work best; `bun install` works for packages.
+- The user taps «Предпросмотр» (Preview) in the app and sees this directory in a browser window. Tell them the folder to open, for example `/mysite/`.
+- Need a server (an API, hot reload)? Start it with `bun` on a port above 3000 bound to 127.0.0.1, run it in the background, and tell the user to type the port number in the address bar of the preview.
+
+## Android apps
+- You can write complete Gradle and Kotlin sources, but they cannot be built on the phone (no Android SDK). Say this plainly and explain that the build runs in an online CI service.
+
+Keep answers short and use the language of the user.
+"""
 
     /** Настройки OpenCode: один провайдер, наш роутер, модель free-auto (как в десктопной программе). */
     fun openCodeConfig(port: Int, token: String): String = JSONObject()

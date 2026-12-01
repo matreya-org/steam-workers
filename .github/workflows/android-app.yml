@@ -45,6 +45,26 @@ jobs:
           sleep 15
           for p in / /openapi.json; do printf "%s -> " "$p"; curl -s -o /dev/null -w "%{http_code} %{size_download}\n" --max-time 8 -u opencode:probe-pass "http://127.0.0.1:4098$p"; done
           curl -s -o /dev/null -w "%{http_code}" --max-time 8 http://127.0.0.1:4098/ | grep -q 200
+      - name: Smoke test the site preview server
+        run: |
+          set -eu
+          R=$RUNNER_TEMP/pv; mkdir -p $R/site $R/.hidden; echo '<h1>hi</h1>' > $R/site/index.html; echo secret > $R/.hidden/s.txt; echo "plain" > $R/note.txt
+          export SW_ROOT=$R SW_PREVIEW_PORT=4099 SW_PREVIEW_TOKEN=0123456789abcdef0123456789abcdef
+          (timeout 30 bun android/opencode/preview-server.js > $RUNNER_TEMP/pv.log 2>&1 &)
+          sleep 4
+          B=http://127.0.0.1:4099
+          code() { curl -s -o /dev/null -w "%{http_code}" "$@"; }
+          test "$(code $B/)" = 403
+          test "$(code "$B/__open?t=wrong")" = 403
+          curl -s -c $RUNNER_TEMP/cj -o /dev/null "$B/__open?t=$SW_PREVIEW_TOKEN"
+          test "$(code -b $RUNNER_TEMP/cj $B/site/)" = 200
+          curl -s -b $RUNNER_TEMP/cj $B/site/ | grep -q "<h1>hi</h1>"
+          curl -s -b $RUNNER_TEMP/cj $B/ | grep -q "site/"
+          test "$(code -b $RUNNER_TEMP/cj $B/note.txt)" = 200
+          test "$(code -b $RUNNER_TEMP/cj $B/.hidden/s.txt)" = 404
+          test "$(code -b $RUNNER_TEMP/cj --path-as-is "$B/../../etc/passwd")" != 200
+          test "$(code -b $RUNNER_TEMP/cj "$B/%2e%2e/%2e%2e/etc/passwd")" != 200
+          echo "preview server ok"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: opencode-server-bundle
@@ -98,6 +118,8 @@ jobs:
         with:
           name: opencode-server-bundle
           path: android/app/src/main/assets/oc
+      - name: Site preview server goes into the assets next to the OpenCode bundle
+        run: cp android/opencode/preview-server.js android/app/src/main/assets/preview-server.js
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
         with:
           gradle-version: "8.10.2"
@@ -139,7 +161,7 @@ jobs:
           APK="out/steam-workers-android-$SW_VERSION_NAME.apk"
           {
             echo "== aapt2 badging"; "$BT/aapt2" dump badging "$APK" | grep -E "^package|targetSdk|uses-permission|native-code|application-label:"
-            echo "== apksigner"; "$BT/apksigner" verify --verbose --print-certs "$APK" | head -8
+            echo "== apksigner"; "$BT/apksigner" verify --verbose --print-certs "$APK" | head -20
             echo "== размер APK"; ls -la "$APK"
             echo "== библиотеки в APK"
             rm -rf x && mkdir x && unzip -q -o "$APK" 'lib/*' 'assets/*' -d x
@@ -148,7 +170,7 @@ jobs:
           } 2>&1 | tee out/report.txt
           "$BT/apksigner" verify "$APK"
           # отпечаток сертификата в APK должен совпасть с опубликованным
-          GOT=$("$BT/apksigner" verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          GOT=$("$BT/apksigner" verify --verbose --print-certs "$APK" | grep -m1 'certificate SHA-256 digest' | awk '{print $NF}')
           echo "certificate sha256: $GOT"
           test "$GOT" = "$EXPECTED_CERT_SHA256"
           "$BT/aapt2" dump badging "$APK" | grep -q "^package: name='org.steamworkers.app'"

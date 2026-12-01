@@ -33,6 +33,7 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity android:name=".WebActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".PreviewActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
 
         <service
             android:name=".EngineService"

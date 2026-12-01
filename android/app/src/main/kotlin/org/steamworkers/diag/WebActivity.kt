@@ -39,6 +39,18 @@ class WebActivity : Activity() {
         val frame = FrameLayout(this)
         frame.setBackgroundColor(0xFFF8F8F8.toInt())
         frame.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        // кнопка предпросмотра сайтов поверх окна OpenCode (справа внизу, не закрывает поле ввода)
+        val pv = android.widget.Button(this).apply {
+            text = "Предпросмотр"
+            setTextColor(0xFFFFFFFF.toInt())
+            setBackgroundColor(0xFF005C80.toInt())
+            textSize = 13f
+            alpha = 0.92f
+            setOnClickListener { startActivity(android.content.Intent(this@WebActivity, PreviewActivity::class.java)) }
+        }
+        frame.addView(pv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.END or android.view.Gravity.TOP).apply {
+            topMargin = (6 * resources.displayMetrics.density).toInt(); rightMargin = (6 * resources.displayMetrics.density).toInt()
+        })
         setContentView(frame)
         frame.setOnApplyWindowInsetsListener { v, insets ->
             val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
