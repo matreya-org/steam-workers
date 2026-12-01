@@ -149,6 +149,10 @@ fn opencode_env() -> Vec<(String, String)> {
     for (k, p) in [("XDG_CONFIG_HOME", paths::oc_config()), ("XDG_DATA_HOME", paths::oc_data()), ("XDG_STATE_HOME", paths::oc_data()), ("XDG_CACHE_HOME", paths::oc_data())] {
         v.push((k.to_string(), p.display().to_string()));
     }
+    if cfg!(target_os = "macos") {
+        // без этого Electron берёт настоящую папку пользователя (~/Library/Application Support) в обход HOME: проекты, вкладки, выбранная модель
+        v.push(("CFFIXED_USER_HOME".into(), paths::agent_home().display().to_string()));
+    }
     v.push(("OPENCODE_DISABLE_CLAUDE_CODE".into(), "1".into()));
     v.push(("OPENCODE_DISABLE_AUTOUPDATE".into(), "1".into()));
     v
@@ -198,6 +202,18 @@ pub fn claude_bin() -> Option<PathBuf> {
     })
 }
 
+/// OpenCode 2.4 держит фоновую службу на фиксированном порту, и она переживает закрытие окна со старыми настройками.
+/// Поэтому на каждый запуск у нас своя служба: старую нашу (в изолированной среде) останавливаем, порт берём свободный.
+fn free_port() -> std::io::Result<u16> {
+    Ok(std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
+}
+
+fn stop_opencode_service() {
+    if let Some(cli) = opencode_cli() {
+        let _ = Command::new(cli).args(["service", "stop"]).env_clear().envs(opencode_env()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
+}
+
 fn desktop_running(exe: &std::path::Path) -> bool {
     if cfg!(windows) {
         let name = exe.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -230,13 +246,26 @@ pub async fn launch_with(target: &str, say: &(dyn Fn(String) + Send + Sync)) -> 
             }
             let cfg_dir = paths::oc_config().join("opencode");
             std::fs::create_dir_all(&cfg_dir)?;
+            stop_opencode_service();
+            std::fs::write(cfg_dir.join("service.json"), json!({"port": free_port()?}).to_string())?;
             let mut conf = opencode_config(run.port, &run.token);
             let servers = crate::workers::opencode_servers();
             if !servers.is_empty() {
                 conf["mcp"] = json!({"servers": servers});
             }
             std::fs::write(cfg_dir.join("opencode.json"), serde_json::to_string_pretty(&conf)?)?;
-            let mut child = Command::new(&exe)
+            let mut cmd = Command::new(&exe);
+            // изолированная домашняя папка без системной связки ключей: Electron иначе просит «связку ключей» (macOS) или хранилище паролей (Linux)
+            if cfg!(target_os = "macos") {
+                cmd.arg("--use-mock-keychain");
+            } else if cfg!(target_os = "linux") {
+                cmd.arg("--password-store=basic");
+            }
+            // свои данные Electron (последний проект, выбранная модель, сессии): на macOS без этого он читает настоящую папку пользователя
+            let electron_dir = paths::agent_dir().join("electron");
+            std::fs::create_dir_all(&electron_dir)?;
+            cmd.arg(format!("--user-data-dir={}", electron_dir.display()));
+            let mut child = cmd
                 .arg(paths::sandbox_dir())
                 .env_clear()
                 .envs(opencode_env())
@@ -246,7 +275,9 @@ pub async fn launch_with(target: &str, say: &(dyn Fn(String) + Send + Sync)) -> 
                 .stderr(Stdio::null())
                 .spawn()?;
             say("OpenCode запущен. Роутер работает, пока окно открыто. Закройте OpenCode, чтобы завершить.".to_string());
-            tokio::task::spawn_blocking(move || child.wait()).await??
+            let st = tokio::task::spawn_blocking(move || child.wait()).await??;
+            tokio::task::spawn_blocking(stop_opencode_service).await?;
+            st
         }
         "claude" => {
             let exe = claude_bin().ok_or_else(|| SwError::Missing("Claude Code не найден. Установите: https://claude.com/claude-code".into()))?;
