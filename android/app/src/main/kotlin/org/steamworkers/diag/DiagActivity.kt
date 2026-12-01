@@ -71,6 +71,7 @@ class DiagActivity : Activity() {
         button("15. Окно OpenCode") { startActivity(Intent(this, WebActivity::class.java)) }
         button("16. Движок: стоп") { startService(Intent(this, EngineService::class.java).setAction(EngineService.ACTION_STOP)) }
         button("17. Сеть программы-роутера (net-test)") { thread { netTest() } }
+        button("18. bun и bunx по короткому имени (оболочка)") { thread { checkBunLink() } }
         button("Копировать журнал") { copyLog() }
         button("Поделиться журналом") { shareLog() }
         root.addView(logView)
@@ -185,6 +186,22 @@ class DiagActivity : Activity() {
         runBun("файлы (statx)", "-e", "const fs=require('fs');fs.writeFileSync(process.env.HOME+'/bun-probe.txt','ok');console.log(fs.statSync(process.env.HOME+'/bun-probe.txt').size)")
         runBun("сеть (HTTPS)", "-e", "fetch('https://openrouter.ai/api/v1/models').then(r=>console.log('HTTP',r.status)).catch(e=>console.log('ERR',String(e)))")
         runBun("локальный сервер", "-e", "const s=Bun.serve({port:0,fetch(){return new Response('ok')}});fetch('http://127.0.0.1:'+s.port).then(r=>r.text()).then(t=>{console.log('serve',t);s.stop()})")
+    }
+
+    private fun checkBunLink() {
+        log("18. bun и bunx по короткому имени, как их видит оболочка нейросети")
+        try {
+            val pb = ProcessBuilder("/system/bin/sh", "-c", "bun --version; bunx --version")
+            pb.environment()["PATH"] = Engine.binDir(this).path + ":" + (System.getenv("PATH") ?: "/system/bin")
+            pb.environment()["HOME"] = Engine.ocHome(this).path
+            pb.environment()["TMPDIR"] = cacheDir.path
+            pb.redirectErrorStream(true)
+            val p = pb.start()
+            p.inputStream.bufferedReader().forEachLine { log("   $it") }
+            log("   код ${p.waitFor()}")
+        } catch (e: Throwable) {
+            log("18. НЕТ: ${e.javaClass.simpleName}: ${e.message?.take(160)}")
+        }
     }
 
     private fun netTest() {

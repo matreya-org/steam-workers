@@ -44,8 +44,12 @@ class WebActivity : Activity() {
             text = "Предпросмотр"
             setTextColor(0xFFFFFFFF.toInt())
             setBackgroundColor(0xFF005C80.toInt())
-            textSize = 13f
-            alpha = 0.92f
+            textSize = 11f
+            isAllCaps = false
+            minHeight = 0
+            minimumHeight = 0
+            setPadding((8 * resources.displayMetrics.density).toInt(), 0, (8 * resources.displayMetrics.density).toInt(), 0)
+            alpha = 0.88f
             setOnClickListener { startActivity(android.content.Intent(this@WebActivity, PreviewActivity::class.java)) }
         }
         frame.addView(pv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.END or android.view.Gravity.TOP).apply {
