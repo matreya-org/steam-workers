@@ -2,7 +2,7 @@
 
 *English summary below.*
 
-Программа на Rust для Windows, macOS и Linux. Она сама подключает **бесплатные модели OpenRouter** к программе для кода [OpenCode](https://opencode.ai) (или Claude Code) и **сама переключает модель**, если одна перестала отвечать. Модель выбирать не нужно.
+Программа на Rust для Windows, macOS и Linux, а также приложение для телефонов Android (см. раздел «Android»). Она сама подключает **бесплатные модели OpenRouter** к программе для кода [OpenCode](https://opencode.ai) (или Claude Code) и **сама переключает модель**, если одна перестала отвечать. Модель выбирать не нужно.
 
 - **Простое окно для новичков.** Одна кнопка «Войти через OpenRouter» (ключ создаётся сам, с лимитом расходов $0.5) и одна кнопка «Открыть программу для кода». Есть галочка автозапуска.
 - **Локальный роутер `free-auto`.** Работает на вашем компьютере (127.0.0.1), принимает запросы в формате OpenAI и Anthropic, берёт только бесплатные модели, при отказе пробует следующие, не отправляет наружу платные параметры.
@@ -23,6 +23,15 @@
 Проверить скачанное: сравните сумму из файла `SHA256SUMS` или выполните `gh attestation verify <файл> --repo matreya-org/steam-workers`.
 
 Данные (состояние, журнал, воркеры, отчёты) лежат в `~/.steam-workers/` (переменная `STEAMWORKERS_HOME` меняет путь). Ключ хранится в системном хранилище (Связка ключей macOS, Диспетчер учётных данных Windows, Secret Service в Linux); если оно недоступно, ключ попадёт в файл с правами владельца.
+
+## Android
+Предварительная версия для телефонов на arm64 (Android 8+): всё работает на самом телефоне, компьютер не нужен. Внутри приложения лежат OpenCode v2.4.3 и официальный Bun 1.4.5 без изменений, роутер `free-auto` и оболочка на Kotlin. В Google Play приложения нет: скачайте `steam-workers-android-*.apk` со страницы [Releases](https://github.com/matreya-org/steam-workers/releases) и установите вручную.
+
+- **Вход:** «Войти и открыть OpenCode», затем «Authorize» на сайте OpenRouter. Лимит на ключе $0.5.
+- **Локальная разработка:** нейросеть пишет код в рабочей папке на телефоне, в её оболочке есть `bun` и `bunx`. Кнопка «Предпросмотр» показывает рабочую папку (в том числе готовый сайт) или любой порт на этом телефоне.
+- **Лучше всего подходит** для сайтов и исходного кода приложений Android. Собрать приложение Android на самом телефоне нельзя (нет Android SDK).
+- **Подпись:** все версии подписаны одним ключом, отпечаток SHA-256 сертификата: `0B:A8:52:E9:E8:67:EF:A4:9B:E9:68:03:C7:7F:38:03:35:D8:E8:14:34:37:B0:0E:DC:DA:DC:FA:62:A9:69:4B`. Проверка: `apksigner verify --print-certs`, `SHA256SUMS` или `gh attestation verify`.
+- Сборка только в CI: `.github/workflows/android-app.yml`, релиз по тегу `android-v*`.
 
 ## Командная строка
 ```
@@ -57,4 +66,4 @@ steam-workers mcp имя                 # MCP-сервер воркера (за
 ---
 
 ## English summary
-Steam Workers is a Rust program for Windows, macOS and Linux that connects **free OpenRouter models** to OpenCode (or Claude Code) and **switches models automatically** when one stops responding. A local router (`free-auto`, 127.0.0.1) accepts OpenAI and Anthropic style requests, uses only free models, fails over on errors and never forwards paid parameters. A simple window offers one button to sign in with OpenRouter (the new key gets a $0.50 spend limit) and one button to open OpenCode in an isolated environment that never sees the real key. Advanced users get research workers exposed as MCP tools (`ask_<name>`) for OpenCode, Claude Code and Antigravity, plus a command line. Free providers may log prompts: send only public data. Isolation is not a sandbox. Tested live by the author on macOS only; Windows and Linux are covered by CI builds and smoke tests. MIT licence.
+Steam Workers is a Rust program for Windows, macOS and Linux (plus a preview Android app that runs OpenCode and the router entirely on the phone, with a local site preview) that connects **free OpenRouter models** to OpenCode (or Claude Code) and **switches models automatically** when one stops responding. A local router (`free-auto`, 127.0.0.1) accepts OpenAI and Anthropic style requests, uses only free models, fails over on errors and never forwards paid parameters. A simple window offers one button to sign in with OpenRouter (the new key gets a $0.50 spend limit) and one button to open OpenCode in an isolated environment that never sees the real key. Advanced users get research workers exposed as MCP tools (`ask_<name>`) for OpenCode, Claude Code and Antigravity, plus a command line. Free providers may log prompts: send only public data. Isolation is not a sandbox. Tested live by the author on macOS only; Windows and Linux are covered by CI builds and smoke tests. MIT licence.
