@@ -32,6 +32,9 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           echo "NDK: $ANDROID_NDK_HOME"
           cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release --locked
+          # исполняемый файл-проба: Android упаковывает только lib*.so, поэтому кладём его под таким именем
+          cp target/aarch64-linux-android/release/execprobe ../app/src/main/jniLibs/arm64-v8a/libexecprobe.so
+          file_info=$(readelf -h ../app/src/main/jniLibs/arm64-v8a/libexecprobe.so | grep -E "Type|Machine"); echo "$file_info"
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
         with:
           gradle-version: "8.10.2"
@@ -56,6 +59,8 @@ jobs:
             readelf -d x/lib/arm64-v8a/libsteamworkers_diag.so | grep -E "NEEDED|SONAME"
             echo "-- сегменты LOAD (выравнивание в последней колонке, 0x4000 = 16 KB):"
             readelf -lW x/lib/arm64-v8a/libsteamworkers_diag.so | grep LOAD
+            echo "-- libexecprobe.so (проба запуска):"
+            readelf -h x/lib/arm64-v8a/libexecprobe.so | grep -E "Type|Machine"
             echo "-- символы JNI:"
             nm -D --defined-only x/lib/arm64-v8a/libsteamworkers_diag.so | grep Java_ || true
             echo "== проверки манифеста"

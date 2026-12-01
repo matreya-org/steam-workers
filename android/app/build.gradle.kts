@@ -26,5 +26,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    packaging { jniLibs { useLegacyPackaging = false } }
+    // извлекать .so на диск нужно, чтобы проверить запуск бинарника из nativeLibraryDir
+    packaging { jniLibs { useLegacyPackaging = true } }
 }

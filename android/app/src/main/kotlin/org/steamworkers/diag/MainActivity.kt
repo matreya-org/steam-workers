@@ -62,6 +62,7 @@ class MainActivity : Activity() {
         button("7. Служба: старт") { startDiagService() }
         button("8. Служба: что с ней сейчас") { thread { serviceStatus() } }
         button("9. Служба: стоп") { startService(Intent(this, DiagService::class.java).setAction(DiagService.ACTION_STOP)) }
+        button("10. Запуск бинарника (nativeLibraryDir и filesDir)") { thread { checkExec() } }
         button("Копировать журнал") { copyLog() }
         button("Поделиться журналом") { shareLog() }
         scroll.addView(logView)
@@ -127,6 +128,32 @@ class MainActivity : Activity() {
         } catch (e: Throwable) {
             log("3. НЕТ: ${e.javaClass.simpleName}: ${e.message}")
         }
+    }
+
+    private fun runExec(label: String, vararg cmd: String) {
+        try {
+            val p = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readText().trim()
+            val code = p.waitFor()
+            log("   $label: код $code, вывод: ${out.take(200)}")
+        } catch (e: Throwable) {
+            log("   $label: НЕТ ${e.javaClass.simpleName}: ${e.message?.take(160)}")
+        }
+    }
+
+    private fun checkExec() {
+        val dir = applicationInfo.nativeLibraryDir
+        log("10. targetSdk ${applicationInfo.targetSdkVersion}; nativeLibraryDir = $dir")
+        runExec("из nativeLibraryDir (libexecprobe.so)", "$dir/libexecprobe.so", "a", "b")
+        try {
+            val copy = File(filesDir, "execprobe-copy")
+            File(dir, "libexecprobe.so").copyTo(copy, overwrite = true)
+            copy.setExecutable(true)
+            runExec("из filesDir (ожидается запрет W^X)", copy.path, "a", "b")
+        } catch (e: Throwable) {
+            log("   копия в filesDir: НЕТ ${e.javaClass.simpleName}: ${e.message?.take(120)}")
+        }
+        runExec("системный /system/bin/sh", "/system/bin/sh", "-c", "echo shell-ok; id -u")
     }
 
     private fun checkClipboard() {

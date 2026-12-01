@@ -8,6 +8,10 @@ description = "Diagnostic native library for the Steam Workers Android spike (TL
 name = "steamworkers_diag"
 crate-type = ["cdylib"]
 
+[[bin]]
+name = "execprobe"
+path = "src/bin/execprobe.rs"
+
 [dependencies]
 jni = "0.21.1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
