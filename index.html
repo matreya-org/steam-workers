@@ -165,6 +165,25 @@ details p{margin:0 0 8px}
 details a{color:#ffe2a0}
 details code{background:rgba(255,235,170,.14);color:#fff0c4}
 
+.dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;max-width:860px;margin:22px auto 8px}
+.dlbtn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:20px 12px 16px;min-height:104px;font-size:15px;line-height:1.25;position:relative;text-align:center}
+.dlbtn .dl-t{font-size:clamp(15px,2.2vw,18px)}
+.dlbtn .dl-s{font-size:12px;letter-spacing:.08em;text-transform:none;font-weight:400}
+.dlbtn .rec-tag{display:none;position:absolute;top:-11px;left:50%;transform:translateX(-50%);white-space:nowrap;padding:2px 10px;border-radius:20px;background:#1b0f02;color:var(--glow);border:1px solid var(--glow);font-size:11px;letter-spacing:.06em;text-transform:none;font-weight:700;text-shadow:none}
+.dlbtn.rec{outline:3px solid var(--glow);outline-offset:3px}
+.dlbtn.rec .rec-tag{display:block}
+.dl-note{max-width:760px;margin:10px auto 0;font-size:15px;color:#d9bd7a}
+.dl-note a{color:var(--brass-l)}
+.dl-note+.tools{margin-top:16px}
+details.adv{margin-top:18px}
+details.adv>div{padding:4px 20px 16px}
+.adv-item{padding:10px 0;border-top:1px solid rgba(240,213,138,.25)}
+.adv-item:first-child{border-top:0}
+.adv-item h3{color:var(--brass-l)!important}
+.adv-item p{margin:0 0 8px}
+.adv-item a{color:#ffe2a0}
+.adv-item code{background:rgba(255,235,170,.14);color:#fff0c4}
+@media (max-width:620px){.dl{grid-template-columns:1fr;max-width:380px;gap:20px}.dlbtn{min-height:84px}details.adv>div{padding:4px 14px 14px}}
 footer{padding-top:8px;padding-bottom:50px;text-align:center;color:#d9bd7a;font-size:15px}
 footer a{color:var(--brass-l)}
 footer .links{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;margin:12px 0}
@@ -195,6 +214,12 @@ footer .links{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;margin
   </p>
   <p class="lead2"><span class="ru">В интернете не ищет, код не пишет, в деталях ошибается.</span><span class="en">It does not search the web, does not write code, and makes mistakes in details.</span></p>
   <div class="rule" aria-hidden="true"></div>
+  <div class="dl" id="download">
+    <a class="btn dlbtn" data-os="mac" href="https://github.com/matreya-org/steam-workers/releases/download/v0.1.1/steam-workers-0.1.1-macos-arm64.zip"><span class="rec-tag"><span class="ru">для вашей системы</span><span class="en">for your system</span></span><span class="dl-t"><span class="ru">Скачать для macOS</span><span class="en">Download for macOS</span></span><span class="dl-s"><span class="ru">только Apple Silicon</span><span class="en">Apple Silicon only</span></span></a>
+    <a class="btn dlbtn" data-os="win" href="https://github.com/matreya-org/steam-workers/releases/download/v0.1.1/steam-workers-0.1.1-windows-x86_64.zip"><span class="rec-tag"><span class="ru">для вашей системы</span><span class="en">for your system</span></span><span class="dl-t"><span class="ru">Скачать для Windows</span><span class="en">Download for Windows</span></span><span class="dl-s">x86-64</span></a>
+    <a class="btn dlbtn" data-os="linux" href="https://github.com/matreya-org/steam-workers/releases/download/v0.1.1/steam-workers-0.1.1-linux-x86_64.tar.gz"><span class="rec-tag"><span class="ru">для вашей системы</span><span class="en">for your system</span></span><span class="dl-t"><span class="ru">Скачать для Linux</span><span class="en">Download for Linux</span></span><span class="dl-s">x86-64</span></a>
+  </div>
+  <p class="dl-note"><span class="ru">Предварительная версия. Программа без подписи, поэтому macOS и Windows при первом запуске покажут предупреждение (как нажать, написано в шаге 2). Mac с процессором Intel не поддерживается. Файлы лежат на GitHub. <a href="https://github.com/matreya-org/steam-workers/releases">Все версии</a></span><span class="en">Preview version. The program is not signed, so macOS and Windows will show a warning on first launch (how to click through it is in step 2). Macs with an Intel processor are not supported. Files are hosted on GitHub. <a href="https://github.com/matreya-org/steam-workers/releases">All versions</a></span></p>
   <div class="tools">
     <a class="btn" href="https://github.com/matreya-org/steam-workers"><span class="ru">Репозиторий на GitHub</span><span class="en">Repository on GitHub</span></a>
     <div class="langs" role="group" aria-label="Язык / Language">
@@ -379,76 +404,97 @@ footer .links{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;margin
     </div>
   </div>
 
-  <h3><span class="ru">Что проверено (версия 0.1.1)</span><span class="en">What has been verified (version 0.1.1)</span></h3>
+  <h3><span class="ru">Что проверено</span><span class="en">What has been verified</span></h3>
   <ul>
-    <li class="ru">Вручную проверено только простое окно на macOS: автор видел его и нажимал кнопки. Окно на Windows и Linux человек не просматривал; автоматическая проверка там показывает лишь, что программа запускается без падения.</li>
-    <li class="ru">Готовые программы собираются на GitHub для Windows, macOS (Apple Silicon) и Linux, и собранный файл проходит автоматическую проверку. Свежие результаты смотрите на странице Actions.</li>
-    <li class="ru">Ввод настоящего ключа и запуск двигателей кликами в окне не проверялись ни в готовых программах, ни при запуске из исходников.</li>
-    <li class="ru">Выпуск ещё не опубликован, версия предварительная.</li>
-    <li class="en">Only the simple window on macOS was checked by hand: the author saw it and clicked its buttons. Nobody looked at the window on Windows and Linux; the automated check there only shows that the program starts without crashing.</li>
-    <li class="en">The ready-made programs are built on GitHub for Windows, macOS (Apple Silicon) and Linux, and the built file passes an automated check. See fresh results on the Actions page.</li>
-    <li class="en">Entering a real key and launching engines by clicking in the window were not tested, neither in the ready-made programs nor when running from source.</li>
-    <li class="en">The release is not published yet; this is a preliminary version.</li>
+    <li class="ru">Вручную проверено только простое окно на macOS: автор видел его и нажимал кнопки.</li>
+    <li class="ru">Сборки для Windows, macOS (Apple Silicon) и Linux собираются на GitHub, и собранный файл проходит автоматическую проверку (её запускает GitHub при каждой сборке; свежие результаты на <a href="https://github.com/matreya-org/steam-workers/actions">странице Actions</a>). На Windows и Linux она показывает лишь, что программа запускается без падения; окно там человек не просматривал.</li>
+    <li class="ru">Не проверялись: ввод настоящего ключа в окне, запуск двигателей кликами в окне, живой запуск с настоящим ключом и агентом, ни в готовых программах, ни при запуске из исходников.</li>
+    <li class="en">Only the simple window on macOS was checked by hand: the author saw it and clicked its buttons.</li>
+    <li class="en">The builds for Windows, macOS (Apple Silicon) and Linux are made on GitHub, and the built file passes an automated check (GitHub runs it on every build; fresh results are on the <a href="https://github.com/matreya-org/steam-workers/actions">Actions page</a>). On Windows and Linux it only shows that the program starts without crashing; nobody looked at the window there.</li>
+    <li class="en">Not tested: entering a real key in the window, launching engines by clicking in the window, a live run with a real key and an agent, neither in the ready-made programs nor when running from source.</li>
   </ul>
-  <p class="ru">Текущие результаты автоматических проверок смотрите на <a href="https://github.com/matreya-org/steam-workers/actions">странице Actions</a>. Если что-то сломалось у вас, напишите в <a href="https://github.com/matreya-org/steam-workers/issues">Issues</a>.</p>
-  <p class="en">See the current results of the automated checks on the <a href="https://github.com/matreya-org/steam-workers/actions">Actions page</a>. If something breaks for you, please open an <a href="https://github.com/matreya-org/steam-workers/issues">issue</a>.</p>
+  <p class="ru">Если что-то сломалось у вас, напишите в <a href="https://github.com/matreya-org/steam-workers/issues">Issues</a>.</p>
+  <p class="en">If something breaks for you, please open an <a href="https://github.com/matreya-org/steam-workers/issues">issue</a>.</p>
 </section>
 
 <section class="plate" id="start" aria-labelledby="h-start">
   <h2 id="h-start"><span class="ru">Быстрый старт</span><span class="en">Quick start</span></h2>
+  <p class="en">The program window and its buttons are in Russian. Button names are quoted as they appear, with a translation in brackets.</p>
   <ol class="steps">
     <li>
-      <h3><span class="ru">Что понадобится</span><span class="en">What you need</span></h3>
-      <p class="ru">Аккаунт на OpenRouter (для ключа, шаг 2). Python 3.9 или новее для запуска из исходников; git по желанию. Зависимостей нет, единственный необязательный пакет — <code>keyring</code> для системного хранилища ключа (шаг 3). Для агентов: <a href="https://opencode.ai">OpenCode</a> и/или <a href="https://claude.com/claude-code">Claude Code</a> (с плагином EGM), либо IDE Antigravity; хватит одного. <a href="https://lmstudio.ai">LM Studio</a> нужна только для локального режима. Команда <code>ask</code> из терминала (шаг 7) работает и без агента.</p>
-      <p class="en">An OpenRouter account (for the key, step 2). Python 3.9 or newer to run from source; git is optional. There are no dependencies; the only optional package is <code>keyring</code> for the system key store (step 3). For agents: <a href="https://opencode.ai">OpenCode</a> and/or <a href="https://claude.com/claude-code">Claude Code</a> (with the EGM plugin), or the Antigravity IDE; one is enough. <a href="https://lmstudio.ai">LM Studio</a> is only needed for the local mode. The <code>ask</code> command from a terminal (step 7) works without an agent too.</p>
+      <h3><span class="ru">Скачайте</span><span class="en">Download</span></h3>
+      <p class="ru">Нажмите кнопку для своей системы вверху страницы и распакуйте архив.</p>
+      <p class="en">Press the button for your system at the top of the page and unpack the archive.</p>
     </li>
     <li>
-      <h3><span class="ru">Создайте ключ OpenRouter с лимитом</span><span class="en">Create an OpenRouter key with a limit</span></h3>
-      <p class="ru">Откройте <a href="https://openrouter.ai/settings/keys">openrouter.ai/settings/keys</a> и создайте ключ <b>с лимитом расходов не больше $0.5</b> (лимит задаётся в поле расходов при создании ключа; это страховка, если ключ утечёт или агент потратит лишнее). По совету автора, класть деньги на счёт не нужно; у бесплатных моделей свои суточные лимиты запросов.</p>
-      <p class="en">Open <a href="https://openrouter.ai/settings/keys">openrouter.ai/settings/keys</a> and create a key <b>with a spend limit of at most $0.5</b> (set the limit in the spend field when creating the key; it is insurance in case the key leaks or an agent overspends). The author advises not to put money on the account; free models have their own daily request limits.</p>
-    </li>
-    <li>
-      <h3><span class="ru">Запустите программу</span><span class="en">Start the program</span></h3>
-      <p class="en">The program window and its buttons are in Russian. Button names are quoted as they appear, with a translation in brackets.</p>
-      <p class="ru"><b>Готовых программ для скачивания пока нет</b>: выпуск ещё не опубликован, поэтому сейчас используйте запуск из исходников (ниже). <b>Готовая программа (без Python).</b> Версия 0.1.1 собрана на GitHub. Когда выпуск появится на странице <a href="https://github.com/matreya-org/steam-workers/releases">Releases</a>, там будут три архива (macOS на Apple Silicon, Intel не собирается; Windows; Linux) и файл <code>SHA256SUMS</code>. Скачивайте только оттуда. Программа без подписи разработчика: macOS и Windows предупредят при первом запуске.</p>
-      <p class="en"><b>There are no ready-made programs to download yet</b>: the release is not published, so for now use running from source (below). <b>Ready-made program (no Python).</b> Version 0.1.1 is built on GitHub. Once the release appears on the <a href="https://github.com/matreya-org/steam-workers/releases">Releases</a> page, it will contain three archives (macOS on Apple Silicon, Intel is not built; Windows; Linux) and a <code>SHA256SUMS</code> file. Download only from there. The program is not signed by a developer: macOS and Windows will warn you on first launch.</p>
+      <h3><span class="ru">Откройте</span><span class="en">Open</span></h3>
+      <p class="ru">Программа без подписи разработчика (для небольших проектов это обычное дело), поэтому система предупредит при первом запуске. Выберите «Всё равно открыть» или «Выполнить в любом случае»:</p>
+      <p class="en">The program is not signed by a developer (common for small projects), so your system will warn you on first launch. Choose "Open Anyway" or "Run anyway":</p>
       <ul>
-        <li class="ru"><b>macOS:</b> из zip-архива достаньте <code>Steam Workers.app</code> и положите его в папку «Программы» (не запускайте из «Загрузок»: путь попадает в настройки IDE). Двойной щелчок, затем «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть».</li>
-        <li class="ru"><b>Windows:</b> запустите <code>Steam Workers\Steam Workers.exe</code> (оконная программа). Если SmartScreen предупредит, нажмите «Подробнее» → «Выполнить в любом случае». Рядом лежит консольная папка <code>steam-workers</code> (с дефисом): она нужна IDE для подключения воркеров по MCP, не удаляйте её и не отделяйте.</li>
-        <li class="ru"><b>Linux:</b> распакуйте архив и запустите <code>./steam-workers/steam-workers</code>. Нужен графический сеанс.</li>
-        <li class="en"><b>macOS:</b> take <code>Steam Workers.app</code> out of the zip and put it in the Applications folder (do not run it from Downloads: the path ends up in the IDE settings). Double-click it, then System Settings → Privacy &amp; Security → "Open Anyway".</li>
-        <li class="en"><b>Windows:</b> run <code>Steam Workers\Steam Workers.exe</code> (the window program). If SmartScreen warns you, click "More info" → "Run anyway". Next to it is the console folder <code>steam-workers</code> (with a hyphen): the IDE needs it to connect workers over MCP, so do not delete or separate it.</li>
-        <li class="en"><b>Linux:</b> unpack the archive and run <code>./steam-workers/steam-workers</code>. A graphical session is required.</li>
+        <li class="ru"><b>macOS:</b> положите <code>Steam Workers.app</code> в «Программы» (не запускайте из «Загрузок»: путь попадает в настройки IDE) и откройте двойным щелчком; после предупреждения: «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть».</li>
+        <li class="ru"><b>Windows:</b> запустите <code>Steam Workers\Steam Workers.exe</code> (соседнюю папку <code>steam-workers</code> не удаляйте: она нужна IDE); при предупреждении: «Подробнее» → «Выполнить в любом случае».</li>
+        <li class="ru"><b>Linux:</b> запустите <code>./steam-workers/steam-workers</code> на рабочем столе (нужен графический сеанс, не SSH).</li>
+        <li class="en"><b>macOS:</b> put <code>Steam Workers.app</code> in Applications (do not run it from Downloads: the path ends up in the IDE settings) and open it with a double-click; after the warning: System Settings → Privacy &amp; Security → "Open Anyway".</li>
+        <li class="en"><b>Windows:</b> run <code>Steam Workers\Steam Workers.exe</code> (do not delete the neighbouring <code>steam-workers</code> folder: the IDE needs it); on the warning: "More info" → "Run anyway".</li>
+        <li class="en"><b>Linux:</b> run <code>./steam-workers/steam-workers</code> on a desktop (a graphical session is required, not SSH).</li>
       </ul>
-      <p class="ru">Проверка скачанного. Файл <code>SHA256SUMS</code> лежит рядом в выпуске: посчитайте сумму своего файла (<code>shasum -a 256 файл</code> на macOS, <code>sha256sum файл</code> на Linux, <code>Get-FileHash файл</code> в Windows PowerShell) и сравните с записью. Дополнительно можно выполнить <code>gh attestation verify файл --repo matreya-org/steam-workers</code> (нужна утилита GitHub CLI <code>gh</code>, необязательно): она подтверждает, что файл собран этим репозиторием на GitHub.</p>
-      <p class="en">Checking the download. The <code>SHA256SUMS</code> file sits next to the archives in the release: compute the checksum of your file (<code>shasum -a 256 file</code> on macOS, <code>sha256sum file</code> on Linux, <code>Get-FileHash file</code> in Windows PowerShell) and compare it with its entry. Optionally also run <code>gh attestation verify file --repo matreya-org/steam-workers</code> (needs the GitHub CLI <code>gh</code>; optional): it confirms the file was built by this repository on GitHub.</p>
-      <p class="ru"><b>Из исходников (доступно уже сейчас; вручную проверено только на macOS).</b> Нужен Python 3.9 или новее. Код: через git <code>git clone https://github.com/matreya-org/steam-workers.git</code> и <code>cd steam-workers</code>, либо Code → Download ZIP на странице репозитория, распаковать и открыть терминал в папке (она может называться <code>steam-workers-main</code>). Сначала по желанию поставьте <code>keyring</code> (системное хранилище ключа; если pip откажется ставить пакеты в систему, этот шаг можно пропустить: ключ тогда попадёт в файл, см. шаг 4), потом запускайте:</p>
-      <p class="en"><b>From source (available now; hand-tested on macOS only).</b> Python 3.9 or newer is required. Get the code with git: <code>git clone https://github.com/matreya-org/steam-workers.git</code> and <code>cd steam-workers</code>, or Code → Download ZIP on the repository page, unpack it and open a terminal in the folder (it may be called <code>steam-workers-main</code>). First, optionally install <code>keyring</code> (the system key store; if pip refuses to install into the system Python, you can skip this: the key then goes into a file, see step 4), then start:</p>
-      <div class="code" tabindex="0" role="region" aria-label="run from source"><pre>python3 -m pip install keyring
-python3 start.py</pre></div>
-      <p class="ru">Если <code>python3</code> нет (обычно на Windows), пишите <code>python</code> или <code>py</code>. Откроется простое окно. Если в системе нет tkinter или на macOS Tk старый (8.5) и окно рисуется пустым, программа сама откроет веб-страницу. Стимпанк-страницу можно открыть вручную: <code>python3 start.py serve</code> (в готовой программе: <code>steam-workers serve</code>). Для быстрой проверки сначала выполните <code>python3 start.py selftest</code>: она идёт без сети и без ключа.</p>
-      <p class="en">If <code>python3</code> is missing (usually on Windows), write <code>python</code> or <code>py</code>. A simple window opens. If tkinter is missing, or macOS has the old Tk 8.5 and the window is drawn empty, the program opens the web page by itself. You can open the steampunk page by hand: <code>python3 start.py serve</code> (in the ready-made program: <code>steam-workers serve</code>). For a quick check, first run <code>python3 start.py selftest</code>: it needs no network and no key.</p>
     </li>
     <li>
-      <h3><span class="ru">Положите ключ в хранилище</span><span class="en">Put the key in the key store</span></h3>
-      <p class="ru">Если вместо окна открылась веб-страница, ключ вводится в «сейфе» на ней, а названия кнопок ниже будут другими. В окне вставьте ключ в поле «Ключ OpenRouter» и нажмите «Сохранить ключ». Ключ хранится в системном хранилище (Связка ключей macOS, Диспетчер учётных данных Windows, Secret Service в Linux). В готовой программе пакет <code>keyring</code> уже внутри.</p>
-      <p class="en">If a web page opened instead of the window, the key goes into the "vault" on that page, and the button names below will differ. In the window paste the key into the "Ключ OpenRouter" ("OpenRouter key") field and press "Сохранить ключ" ("Save key"). The key is kept in the system store (macOS Keychain, Windows Credential Manager, Secret Service on Linux). The ready-made program already contains the <code>keyring</code> package.</p>
-      <p class="ru">Если системное хранилище недоступно, ключ окажется в файле <code>~/.steam-workers/key</code> с правами владельца, и окно об этом сообщит. Это слабее: файл может прочитать любая программа, запущенная от вашего пользователя.</p>
-      <p class="en">If the system store is unavailable, the key ends up in the file <code>~/.steam-workers/key</code> with owner-only permissions, and the window tells you so. That is weaker: any program running as your user can read the file.</p>
+      <h3><span class="ru">Вставьте ключ OpenRouter</span><span class="en">Paste your OpenRouter key</span></h3>
+      <p class="ru">Создайте ключ на <a href="https://openrouter.ai/settings/keys">openrouter.ai/settings/keys</a> <b>с лимитом расходов не больше $0.5</b>, вставьте его в поле «Ключ OpenRouter» и нажмите «Сохранить ключ». Ввод настоящего ключа в окне пока не проверялся, поэтому лимит обязателен. Если вместо окна открылась веб-страница, вставьте ключ в «сейф» на ней.</p>
+      <p class="en">Create a key at <a href="https://openrouter.ai/settings/keys">openrouter.ai/settings/keys</a> <b>with a spend limit of at most $0.5</b>, paste it into the "Ключ OpenRouter" ("OpenRouter key") field and press "Сохранить ключ" ("Save key"). Entering a real key in the window has not been tested yet, so the limit is mandatory. If a web page opened instead of the window, paste the key into the "vault" on it.</p>
     </li>
-    <li>
+  </ol>
+  <p class="ru"><b>Что дальше.</b> Создайте первого воркера кнопкой «Создать…» в блоке «Воркеры» и подключите его к OpenCode, Claude Code или Antigravity (нужен один из них). Подробности в блоке «Для опытных» ниже.</p>
+  <p class="en"><b>What next.</b> Create your first worker with the "Создать…" ("Create…") button in the "Воркеры" ("Workers") block and connect it to OpenCode, Claude Code or Antigravity (one of them is needed). Details are in the "For advanced users" block below.</p>
+
+  <details class="adv" id="adv">
+    <summary><span class="ru">Для опытных</span><span class="en">For advanced users</span></summary>
+    <div>
+    <div class="adv-item">
+      <h3><span class="ru">Что понадобится дальше</span><span class="en">What else you may need</span></h3>
+      <p class="ru">Аккаунт на OpenRouter (для ключа). Для агентов: <a href="https://opencode.ai">OpenCode</a> и/или <a href="https://claude.com/claude-code">Claude Code</a> (с плагином EGM), либо IDE Antigravity; хватит одного. <a href="https://lmstudio.ai">LM Studio</a> нужна только для локального режима. Команда <code>ask</code> из терминала работает и без агента.</p>
+      <p class="en">An OpenRouter account (for the key). For agents: <a href="https://opencode.ai">OpenCode</a> and/or <a href="https://claude.com/claude-code">Claude Code</a> (with the EGM plugin), or the Antigravity IDE; one is enough. <a href="https://lmstudio.ai">LM Studio</a> is only needed for the local mode. The <code>ask</code> command from a terminal works without an agent too.</p>
+      <p class="ru">Лимит ключа задаётся в поле расходов при создании ключа; это страховка, если ключ утечёт или агент потратит лишнее. По совету автора, класть деньги на счёт не нужно; у бесплатных моделей свои суточные лимиты запросов.</p>
+      <p class="en">Set the key's limit in the spend field when creating the key; it is insurance in case the key leaks or an agent overspends. The author advises not to put money on the account; free models have their own daily request limits.</p>
+    </div>
+    <div class="adv-item">
+      <h3><span class="ru">Где лежит ключ</span><span class="en">Where the key is kept</span></h3>
+      <p class="ru">Ключ хранится в системном хранилище (Связка ключей macOS, Диспетчер учётных данных Windows, Secret Service в Linux). В готовой программе пакет <code>keyring</code> уже внутри. Если системное хранилище недоступно, ключ окажется в файле <code>~/.steam-workers/key</code> с правами владельца, и окно об этом сообщит. Это слабее: файл может прочитать любая программа, запущенная от вашего пользователя. Если вместо окна открылась веб-страница, ключ вводится в «сейфе» на ней, а названия кнопок будут другими.</p>
+      <p class="en">The key is kept in the system store (macOS Keychain, Windows Credential Manager, Secret Service on Linux). The ready-made program already contains the <code>keyring</code> package. If the system store is unavailable, the key ends up in the file <code>~/.steam-workers/key</code> with owner-only permissions, and the window tells you so. That is weaker: any program running as your user can read the file. If a web page opened instead of the window, the key goes into the "vault" on that page, and the button names will differ.</p>
+    </div>
+    <div class="adv-item">
+      <h3><span class="ru">Windows: две папки</span><span class="en">Windows: two folders</span></h3>
+      <p class="ru">В архиве рядом лежат оконная папка <code>Steam Workers</code> и консольная папка <code>steam-workers</code> (с дефисом). Консольная нужна IDE для подключения воркеров по MCP: не удаляйте её и не отделяйте. macOS: не запускайте приложение из «Загрузок», путь попадает в настройки IDE. Сборки для Intel Mac нет.</p>
+      <p class="en">The archive contains the window folder <code>Steam Workers</code> and, next to it, the console folder <code>steam-workers</code> (with a hyphen). The IDE needs the console one to connect workers over MCP: do not delete or separate it. On macOS, do not run the app from Downloads: the path ends up in the IDE settings. There is no build for Intel Mac.</p>
+    </div>
+    <div class="adv-item">
       <h3><span class="ru">Создайте воркера и подключите его к IDE</span><span class="en">Create a worker and connect it to your IDE</span></h3>
       <p class="ru">Воркеров из коробки нет: первого создаёте вы. В блоке «Воркеры» нажмите «Создать…», введите имя (латиница строчными, цифры, дефис, например <code>docs-reader</code>), выберите роль (например «Читатель: отвечает только по материалам») и отметьте, куда подключить: OpenCode, Claude Code + EGM или Antigravity. Кнопкой «Папка материалов» откройте папку воркера и положите туда свои публичные тексты (файлы <code>.md</code> и <code>.txt</code>). В выбранной IDE появится инструмент <code>ask_docs_reader</code>; если не появился, нажмите «Подключить заново…». Вопрос воркеру можно задать кнопкой «Спросить…».</p>
       <p class="en">There are no ready-made workers: you create the first one. In the "Воркеры" ("Workers") block press "Создать…" ("Create…"), enter a name (Latin lowercase letters, digits, hyphen, for example <code>docs-reader</code>), pick a role (for example "Читатель: отвечает только по материалам", "Reader: answers only from the materials") and tick where to connect it: OpenCode, Claude Code + EGM or Antigravity. Use "Папка материалов" ("Materials folder") to open the worker's folder and put your public texts there (<code>.md</code> and <code>.txt</code> files). The tool <code>ask_docs_reader</code> appears in the chosen IDE; if it does not, press "Подключить заново…" ("Reconnect…"). You can ask the worker a question with "Спросить…" ("Ask…").</p>
       <p class="ru">Файл <code>blocklist.txt</code> в папке данных (<code>~/.steam-workers/</code>) необязателен: по одному слову в строке, эти слова воркер не пропустит в вопрос; строки с <code>#</code> игнорируются.</p>
       <p class="en">The <code>blocklist.txt</code> file in the data folder (<code>~/.steam-workers/</code>) is optional: one word per line, the worker will refuse a question that contains them; lines starting with <code>#</code> are ignored.</p>
-    </li>
-    <li>
+    </div>
+    <div class="adv-item">
       <h3><span class="ru">Запустите агента (по желанию)</span><span class="en">Start an agent (optional)</span></h3>
       <p class="ru">В блоке «Запуск» нажмите «Загрузить список моделей», выберите двигатель и модель, отметьте, что понимаете: через OpenRouter запросы уходят бесплатным провайдерам, только публичное, и нажмите «Запустить». OpenCode откроется как десктопное приложение со своей изолированной средой и воркерами; если OpenCode уже запущен, программа откажет и попросит закрыть его полностью. Claude Code + EGM откроется в окне Терминала (приложение macOS). Режимы LM Studio работают с локальным сервером LM Studio: запустите его и загрузите модель заранее. Для агентов через OpenRouter у ключа должен быть лимит расходов не больше $0.5.</p>
       <p class="en">In the "Запуск" ("Launch") block press "Загрузить список моделей" ("Load model list"), pick an engine and a model, tick that you understand that requests go to free providers through OpenRouter and only public data is allowed, and press "Запустить" ("Launch"). OpenCode opens as a desktop app with its own isolated environment and the workers; if OpenCode is already running, the program refuses and asks you to close it completely. Claude Code + EGM opens in Terminal (on macOS). The LM Studio modes work with the local LM Studio server: start it and load a model beforehand. For agents through OpenRouter the key must have a spend limit of at most $0.5.</p>
-    </li>
-    <li>
+    </div>
+    <div class="adv-item">
+      <h3><span class="ru">Проверка скачанного</span><span class="en">Checking the download</span></h3>
+      <p class="ru">Рядом с архивами в выпуске лежит файл <a href="https://github.com/matreya-org/steam-workers/releases/download/v0.1.1/SHA256SUMS">SHA256SUMS</a>: посчитайте сумму своего файла (<code>shasum -a 256 файл</code> на macOS, <code>sha256sum файл</code> на Linux, <code>Get-FileHash файл</code> в Windows PowerShell) и сравните с записью. Дополнительно можно выполнить <code>gh attestation verify файл --repo matreya-org/steam-workers</code> (нужна утилита GitHub CLI <code>gh</code>, необязательно): она подтверждает, что файл собран этим репозиторием на GitHub.</p>
+      <p class="en">Next to the archives the release has a <a href="https://github.com/matreya-org/steam-workers/releases/download/v0.1.1/SHA256SUMS">SHA256SUMS</a> file: compute the checksum of your file (<code>shasum -a 256 file</code> on macOS, <code>sha256sum file</code> on Linux, <code>Get-FileHash file</code> in Windows PowerShell) and compare it with its entry. Optionally also run <code>gh attestation verify file --repo matreya-org/steam-workers</code> (needs the GitHub CLI <code>gh</code>; optional): it confirms the file was built by this repository on GitHub.</p>
+    </div>
+    <div class="adv-item">
+      <h3><span class="ru">Из исходников</span><span class="en">From source</span></h3>
+      <p class="ru">Нужен Python 3.9 или новее. Код: <code>git clone https://github.com/matreya-org/steam-workers.git</code> и <code>cd steam-workers</code>, либо Code → Download ZIP на странице репозитория (папка может называться <code>steam-workers-main</code>). Пакет <code>keyring</code> ставить по желанию (если pip откажется ставить пакеты в систему, шаг можно пропустить: ключ тогда попадёт в файл).</p>
+      <p class="en">Python 3.9 or newer is required. Code: <code>git clone https://github.com/matreya-org/steam-workers.git</code> and <code>cd steam-workers</code>, or Code → Download ZIP on the repository page (the folder may be called <code>steam-workers-main</code>). Installing the <code>keyring</code> package is optional (if pip refuses to install into the system Python, skip it: the key then goes into a file).</p>
+      <div class="code" tabindex="0" role="region" aria-label="run from source"><pre>python3 -m pip install keyring
+python3 start.py</pre></div>
+      <p class="ru">Если <code>python3</code> нет (обычно на Windows), пишите <code>python</code> или <code>py</code>. Откроется простое окно. Если в системе нет tkinter или на macOS Tk слишком старый (например 8.5) и окно рисуется пустым, программа сама откроет веб-страницу. Вручную стимпанк-страницу открывает <code>python3 start.py serve</code> (в готовой программе: <code>steam-workers serve</code>). Вручную проверено только на macOS.</p>
+      <p class="en">If <code>python3</code> is missing (usually on Windows), write <code>python</code> or <code>py</code>. A simple window opens. If tkinter is missing, or macOS has a Tk that is too old (for example 8.5) and the window is drawn empty, the program opens the web page by itself. <code>python3 start.py serve</code> opens the steampunk page by hand (in the ready-made program: <code>steam-workers serve</code>). Only macOS was checked by hand.</p>
+    </div>
+    <div class="adv-item">
       <h3><span class="ru">Другие команды</span><span class="en">Other commands</span></h3>
       <div class="code" tabindex="0" role="region" aria-label="commands"><pre>python3 start.py serve
 python3 start.py ask "question" [--worker NAME] [--cross]
@@ -458,8 +504,9 @@ python3 start.py repair
 python3 start.py keycheck</pre></div>
       <p class="ru"><code>serve</code> открывает стимпанк-страницу в браузере. <code>ask</code> задаёт вопрос воркеру, <code>--worker</code> выбирает воркера, <code>--cross</code> просит вторую модель перепроверить ответ. <code>keycheck</code> проверяет, что ключ записывается в хранилище и читается обратно. <code>repair</code> переписывает пути воркеров в настройках Antigravity, если вы перенесли программу в другую папку. В готовой программе вместо <code>python3 start.py</code> пишут <code>steam-workers</code>.</p>
       <p class="en"><code>serve</code> opens the steampunk page in the browser. <code>ask</code> asks a worker a question, <code>--worker</code> picks the worker and <code>--cross</code> asks a second model to double-check. <code>keycheck</code> checks that the key can be written to the key store and read back. <code>repair</code> rewrites the worker paths in the Antigravity settings if you moved the program to another folder. In the ready-made program, write <code>steam-workers</code> instead of <code>python3 start.py</code>.</p>
-    </li>
-  </ol>
+    </div>
+    </div>
+  </details>
 </section>
 
 <section class="plate" id="faq" aria-labelledby="h-faq">
@@ -555,6 +602,15 @@ python3 start.py keycheck</pre></div>
   gear(document.getElementById('gB'),20,76,95,22);
   gear(document.getElementById('gC'),12,78,95,16);
 
+  /* система посетителя: подсветить нужную кнопку, остальные остаются видимыми */
+  (function(){
+    var ua=navigator.userAgent||'',pl=navigator.platform||'',os=null;
+    if(/iPhone|iPad|iPod|Android/i.test(ua))os=null;
+    else if(/Mac/i.test(pl)||/Macintosh/.test(ua))os='mac';
+    else if(/Win/i.test(pl)||/Windows/.test(ua))os='win';
+    else if(/Linux|X11|CrOS/i.test(pl+ua))os='linux';
+    if(os){var b=document.querySelector('.dlbtn[data-os="'+os+'"]');if(b)b.classList.add('rec')}
+  })();
   /* язык */
   var TITLES={ru:'Steam Workers: помощники на бесплатных моделях, которые читают ваши тексты',en:'Steam Workers: assistants on free models that read your texts'};
   var btns=document.querySelectorAll('[data-lang]');
