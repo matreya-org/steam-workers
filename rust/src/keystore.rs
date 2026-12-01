@@ -10,6 +10,7 @@ fn file_only() -> bool {
 }
 
 pub fn get_key() -> Option<String> {
+    #[cfg(not(target_os = "android"))]
     if !file_only() {
         if let Ok(e) = keyring::Entry::new(SERVICE, ACCOUNT) {
             if let Ok(p) = e.get_password() {
@@ -24,6 +25,7 @@ pub fn get_key() -> Option<String> {
 
 /// Сохраняет ключ в первое сработавшее хранилище и возвращает его описание для пользователя.
 pub fn set_key(key: &str) -> anyhow::Result<String> {
+    #[cfg(not(target_os = "android"))]
     if !file_only() {
         if let Ok(e) = keyring::Entry::new(SERVICE, ACCOUNT) {
             if e.set_password(key).is_ok() && e.get_password().map(|p| p == key).unwrap_or(false) {
@@ -43,6 +45,7 @@ pub fn set_key(key: &str) -> anyhow::Result<String> {
 }
 
 pub fn delete_key() {
+    #[cfg(not(target_os = "android"))]
     if !file_only() {
         if let Ok(e) = keyring::Entry::new(SERVICE, ACCOUNT) {
             let _ = e.delete_credential();

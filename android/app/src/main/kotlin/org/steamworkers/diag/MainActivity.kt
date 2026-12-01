@@ -64,6 +64,11 @@ class MainActivity : Activity() {
         button("9. Служба: стоп") { startService(Intent(this, DiagService::class.java).setAction(DiagService.ACTION_STOP)) }
         button("10. Запуск бинарника (nativeLibraryDir и filesDir)") { thread { checkExec() } }
         button("11. Bun (официальный) из nativeLibraryDir") { thread { checkBun() } }
+        button("12. Войти через OpenRouter") { thread { signIn() } }
+        button("13. Движок: старт (роутер + OpenCode)") { startEngine() }
+        button("14. Движок: что сейчас") { log("движок: ${EngineService.status}, работает: ${EngineService.running}") }
+        button("15. Окно OpenCode") { startActivity(Intent(this, WebActivity::class.java)) }
+        button("16. Движок: стоп") { startService(Intent(this, EngineService::class.java).setAction(EngineService.ACTION_STOP)) }
         button("Копировать журнал") { copyLog() }
         button("Поделиться журналом") { shareLog() }
         scroll.addView(logView)
@@ -180,6 +185,42 @@ class MainActivity : Activity() {
         runBun("файлы (statx)", "-e", "const fs=require('fs');fs.writeFileSync(process.env.HOME+'/bun-probe.txt','ok');console.log(fs.statSync(process.env.HOME+'/bun-probe.txt').size)")
         runBun("сеть (HTTPS)", "-e", "fetch('https://openrouter.ai/api/v1/models').then(r=>console.log('HTTP',r.status)).catch(e=>console.log('ERR',String(e)))")
         runBun("локальный сервер", "-e", "const s=Bun.serve({port:0,fetch(){return new Response('ok')}});fetch('http://127.0.0.1:'+s.port).then(r=>r.text()).then(t=>{console.log('serve',t);s.stop()})")
+    }
+
+    private fun signIn() {
+        log("12. Вход через OpenRouter: запускаю программу входа")
+        try {
+            val pb = ProcessBuilder("${applicationInfo.nativeLibraryDir}/${Engine.ROUTER}", "sign-in").redirectErrorStream(true)
+            pb.environment().putAll(Engine.routerEnv(this))
+            val p = pb.start()
+            p.inputStream.bufferedReader().forEachLine { l ->
+                when {
+                    l.startsWith("AUTH_URL ") -> {
+                        val url = l.removePrefix("AUTH_URL ").trim()
+                        log("   ссылка входа получена, открываю браузер (нажмите Authorize)")
+                        runOnUiThread {
+                            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (e: Throwable) { log("   НЕТ: ${e.javaClass.simpleName}") }
+                        }
+                    }
+                    l.startsWith("OK ") -> log("   ключ сохранён: ${l.take(60)}")
+                    l.startsWith("NOLIMIT") -> log("   ВНИМАНИЕ: у ключа нет лимита до \$0.5: ${l.take(60)}")
+                    else -> log("   ${l.take(160)}")
+                }
+            }
+            log("   программа входа завершилась, код ${p.waitFor()}")
+        } catch (e: Throwable) {
+            log("12. НЕТ: ${e.javaClass.simpleName}: ${e.message?.take(160)}")
+        }
+    }
+
+    private fun startEngine() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+            log("13. Нужно разрешение на уведомления: подтвердите и нажмите ещё раз")
+            return
+        }
+        startForegroundService(Intent(this, EngineService::class.java))
+        log("13. Движок запускается (распаковка, роутер, OpenCode); проверьте кнопкой 14")
     }
 
     private fun checkClipboard() {

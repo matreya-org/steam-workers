@@ -29,20 +29,29 @@ base64 = "0.23.1"
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive"] }
 directories = "6.0.0"
-eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
 fs2 = "0.4.3"
 futures-util = "0.3.34"
 http-body-util = "0.1.5"
-keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
-opener = "0.9.0"
 rand = "0.10.4"
 regex = "1.13.2"
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream", "json", "blocking"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.3"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "net", "signal", "sync", "process", "io-util", "io-std"] }
+
+# Окно, системное хранилище ключей и открытие браузера нужны только на компьютере.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+opener = "0.9.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream", "json", "blocking"] }
+
+# На Android проверку сертификатов через платформу (нужен Java-помощник) не используем: встроенные корни + ring.
+[target.'cfg(target_os = "android")'.dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "stream", "json", "blocking"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
 
 [dev-dependencies]
 tempfile = "3.27.0"

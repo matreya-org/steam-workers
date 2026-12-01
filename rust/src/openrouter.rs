@@ -10,7 +10,22 @@ pub fn upstream_base() -> String {
 }
 
 pub fn client() -> reqwest::Client {
-    reqwest::Client::builder().connect_timeout(Duration::from_secs(15)).user_agent("steam-workers").build().expect("http client")
+    let b = reqwest::Client::builder().connect_timeout(Duration::from_secs(15)).user_agent("steam-workers");
+    #[cfg(target_os = "android")]
+    let b = b.tls_backend_preconfigured(android_tls());
+    b.build().expect("http client")
+}
+
+/// Android: встроенные корневые сертификаты и ring, без проверки сертификатов через Java.
+#[cfg(target_os = "android")]
+fn android_tls() -> rustls::ClientConfig {
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("версии протоколов")
+        .with_root_certificates(roots)
+        .with_no_client_auth()
 }
 
 #[derive(Debug, Clone, Default)]

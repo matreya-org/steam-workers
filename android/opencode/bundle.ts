@@ -29,6 +29,17 @@ export default () => readFileSync(new URL("./app-archive.bin", import.meta.url))
 const natives: BunPlugin = {
   name: "sw-native-stubs",
   setup(build) {
+    // Статические импорты модулей, которых на Android нет: заглушки, бросающие исключение при вызове (вызывающий код его ловит)
+    build.onResolve({ filter: /^@parcel\/watcher\/wrapper\.js$/ }, () => ({ path: "sw-parcel-wrapper", namespace: "sw" }))
+    build.onLoad({ filter: /^sw-parcel-wrapper$/, namespace: "sw" }, () => ({
+      contents: `export function createWrapper() { throw new Error("@parcel/watcher is not available on Android") }`,
+      loader: "js",
+    }))
+    build.onResolve({ filter: /^@ff-labs\/fff-bun$/ }, () => ({ path: "sw-fff", namespace: "sw" }))
+    build.onLoad({ filter: /^sw-fff$/, namespace: "sw" }, () => ({
+      contents: `export const FileFinder = { create() { throw new Error("fff is not available on Android") } }`,
+      loader: "js",
+    }))
     build.onLoad({ filter: /filesystem[/\\]watcher-binding\.ts$/ }, () => ({
       contents: `export default () => { throw new Error("file watcher is not available on Android") }`,
       loader: "js",
@@ -50,7 +61,7 @@ const result = await Bun.build({
   format: "esm",
   tsconfig: path.resolve(import.meta.dirname, "../tsconfig.json"),
   plugins: [appAssets, natives],
-  external: ["node-gyp", "@opentui/*", "@ff-labs/*", "@yuuang/*", "@opentunnel/*", "@lydell/*", "@parcel/watcher*", "@opencode/pty"],
+  external: ["node-gyp", "@opentui/*", "@yuuang/*", "@opentunnel/*", "@lydell/*", "@opencode/pty"],
   define: {
     OPENCODE_VERSION: `'${VERSION}'`,
     OPENCODE_CLI_NAME: "'opencode'",

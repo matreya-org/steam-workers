@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 pub mod chain;
 pub mod errors;
+#[cfg(not(target_os = "android"))]
 pub mod gui;
 pub mod guards;
 pub mod keystore;
@@ -31,6 +32,8 @@ enum Cmd {
     Launch { target: String },
     /// Запустить только роутер (для проверки): печатает порт и токен и работает до Ctrl-C
     Router,
+    /// Войти через OpenRouter: печатает строку `AUTH_URL <адрес>` для браузера, ждёт ответа, сохраняет ключ и печатает `OK ...`
+    SignIn,
     /// Состояние ключа, лимитов и цепочки моделей
     Status,
     /// Показать текущую цепочку бесплатных моделей
@@ -76,7 +79,7 @@ enum WorkerCmd {
 async fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.cmd {
         None => {
-            // окно открывается в main() на главном потоке (требование macOS)
+            // окно открывается в main() на главном потоке (требование macOS); на Android окна в этой программе нет
             Ok(())
         }
         Some(Cmd::Launch { target }) => launch::launch(&target).await,
@@ -85,6 +88,28 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             let r = launch::start_router(key).await?;
             println!("{}", serde_json::json!({"port": r.port, "token": r.token}));
             tokio::signal::ctrl_c().await?;
+            Ok(())
+        }
+        Some(Cmd::SignIn) => {
+            let raw = oauth::sign_in(
+                |url| {
+                    println!("AUTH_URL {}", url);
+                    let _ = std::io::Write::flush(&mut std::io::stdout());
+                },
+                &openrouter::upstream_base(),
+                oauth::AUTH_URL,
+                launch::MAX_AGENT_KEY_LIMIT,
+                std::time::Duration::from_secs(600),
+                std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            )
+            .await?;
+            let key = keystore::clean_key(&raw).map_err(SwError::Refused)?;
+            let info = openrouter::key_info(&openrouter::client(), &openrouter::upstream_base(), &key).await?;
+            keystore::set_key(&key)?;
+            match info.limit {
+                Some(l) if l <= launch::MAX_AGENT_KEY_LIMIT => println!("OK limit={} usage={}", l, info.usage),
+                _ => println!("NOLIMIT usage={}", info.usage),
+            }
             Ok(())
         }
         Some(Cmd::Status) => {
@@ -154,6 +179,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
 pub fn cli_main() {
     let cli = Cli::parse();
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("не удалось запустить среду выполнения");
+    #[cfg(not(target_os = "android"))]
     if cli.cmd.is_none() {
         if let Err(e) = gui::run(rt.handle().clone()) {
             eprintln!("{}", e);
@@ -168,6 +194,7 @@ pub fn cli_main() {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 /// Точка входа оконной программы: окно открывается на главном потоке (требование macOS).
 pub fn gui_main() {
     let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
@@ -179,6 +206,7 @@ pub fn gui_main() {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 /// У оконной программы Windows нет консоли: ошибка запуска сохраняется в файл рядом с данными.
 fn report_gui_error(msg: &str) {
     eprintln!("{}", msg);
