@@ -35,6 +35,18 @@ jobs:
           # исполняемый файл-проба: Android упаковывает только lib*.so, поэтому кладём его под таким именем
           cp target/aarch64-linux-android/release/execprobe ../app/src/main/jniLibs/arm64-v8a/libexecprobe.so
           file_info=$(readelf -h ../app/src/main/jniLibs/arm64-v8a/libexecprobe.so | grep -E "Type|Machine"); echo "$file_info"
+      - name: Fetch the official Bun for Android (oven-sh release, checksum verified)
+        run: |
+          set -eu
+          V=bun-v1.4.5
+          mkdir -p bunpkg && cd bunpkg
+          curl -fsSL -O "https://github.com/oven-sh/bun/releases/download/$V/bun-linux-aarch64-android.zip"
+          curl -fsSL -O "https://github.com/oven-sh/bun/releases/download/$V/SHASUMS256.txt"
+          grep " bun-linux-aarch64-android.zip$" SHASUMS256.txt | sha256sum -c -
+          unzip -q bun-linux-aarch64-android.zip
+          ls -la bun-linux-aarch64-android/
+          cp bun-linux-aarch64-android/bun ../android/app/src/main/jniLibs/arm64-v8a/libbun.so
+          readelf -h ../android/app/src/main/jniLibs/arm64-v8a/libbun.so | grep -E "Type|Machine"
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
         with:
           gradle-version: "8.10.2"
@@ -61,6 +73,9 @@ jobs:
             readelf -lW x/lib/arm64-v8a/libsteamworkers_diag.so | grep LOAD
             echo "-- libexecprobe.so (проба запуска):"
             readelf -h x/lib/arm64-v8a/libexecprobe.so | grep -E "Type|Machine"
+            echo "-- libbun.so (официальный Bun для Android):"
+            ls -la x/lib/arm64-v8a/libbun.so
+            readelf -d x/lib/arm64-v8a/libbun.so | grep -E "NEEDED|SONAME" | head -8
             echo "-- символы JNI:"
             nm -D --defined-only x/lib/arm64-v8a/libsteamworkers_diag.so | grep Java_ || true
             echo "== проверки манифеста"

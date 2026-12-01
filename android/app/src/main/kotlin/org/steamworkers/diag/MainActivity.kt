@@ -63,6 +63,7 @@ class MainActivity : Activity() {
         button("8. Служба: что с ней сейчас") { thread { serviceStatus() } }
         button("9. Служба: стоп") { startService(Intent(this, DiagService::class.java).setAction(DiagService.ACTION_STOP)) }
         button("10. Запуск бинарника (nativeLibraryDir и filesDir)") { thread { checkExec() } }
+        button("11. Bun (официальный) из nativeLibraryDir") { thread { checkBun() } }
         button("Копировать журнал") { copyLog() }
         button("Поделиться журналом") { shareLog() }
         scroll.addView(logView)
@@ -154,6 +155,31 @@ class MainActivity : Activity() {
             log("   копия в filesDir: НЕТ ${e.javaClass.simpleName}: ${e.message?.take(120)}")
         }
         runExec("системный /system/bin/sh", "/system/bin/sh", "-c", "echo shell-ok; id -u")
+    }
+
+    private fun runBun(label: String, vararg args: String) {
+        val bun = "${applicationInfo.nativeLibraryDir}/libbun.so"
+        try {
+            val pb = ProcessBuilder(bun, *args).redirectErrorStream(true)
+            pb.environment()["HOME"] = filesDir.path
+            pb.environment()["TMPDIR"] = cacheDir.path
+            pb.directory(filesDir)
+            val p = pb.start()
+            val out = p.inputStream.bufferedReader().readText().trim()
+            val code = p.waitFor()
+            log("   $label: код $code, вывод: ${out.take(300)}")
+        } catch (e: Throwable) {
+            log("   $label: НЕТ ${e.javaClass.simpleName}: ${e.message?.take(160)}")
+        }
+    }
+
+    private fun checkBun() {
+        log("11. Официальный Bun из nativeLibraryDir")
+        runBun("bun --version", "--version")
+        runBun("JavaScript (JIT)", "-e", "console.log(JSON.stringify({sum: [1,2,3].reduce((a,b)=>a+b,0), arch: process.arch, platform: process.platform}))")
+        runBun("файлы (statx)", "-e", "const fs=require('fs');fs.writeFileSync(process.env.HOME+'/bun-probe.txt','ok');console.log(fs.statSync(process.env.HOME+'/bun-probe.txt').size)")
+        runBun("сеть (HTTPS)", "-e", "fetch('https://openrouter.ai/api/v1/models').then(r=>console.log('HTTP',r.status)).catch(e=>console.log('ERR',String(e)))")
+        runBun("локальный сервер", "-e", "const s=Bun.serve({port:0,fetch(){return new Response('ok')}});fetch('http://127.0.0.1:'+s.port).then(r=>r.text()).then(t=>{console.log('serve',t);s.stop()})")
     }
 
     private fun checkClipboard() {
