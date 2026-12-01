@@ -68,13 +68,15 @@ details>div{padding:0 18px 8px 36px}
 footer{border-top:1px solid var(--line);margin-top:26px;padding-top:16px;font-size:14px;color:#8d8d8d}
 footer .links{display:flex;gap:18px;margin-bottom:8px}
 @media (max-width:820px){
- .app{grid-template-columns:1fr}
+ .app{grid-template-columns:minmax(0,1fr)}
  .side{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;padding:12px;gap:8px}
  .brand{margin:0 12px 0 4px;font-size:19px}.side nav{flex-direction:row;flex-wrap:wrap}.langs{margin:0 0 0 auto;padding:0}
  .content{padding:22px 16px 30px}.two{grid-template-columns:1fr}.lead{font-size:19px}
 }
 /* фон с шестерёнками (как на прежнем сайте), приглушён под тёмный дизайн */
-.gear{position:fixed;opacity:.07;z-index:0;pointer-events:none;color:#6cb6e0}
+code{overflow-wrap:anywhere}
+.gears{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:0}
+.gear{position:absolute;opacity:.07;z-index:0;pointer-events:none;color:#6cb6e0}
 .g1{left:-90px;top:60px;width:380px;animation:spin 60s linear infinite}
 .g2{right:-110px;top:340px;width:460px;animation:spin 80s linear infinite reverse}
 .g3{left:18%;bottom:-120px;width:300px;animation:spin 45s linear infinite}
@@ -84,9 +86,11 @@ footer .links{display:flex;gap:18px;margin-bottom:8px}
 </style>
 </head>
 <body>
+<div class="gears" aria-hidden="true">
 <svg class="gear g1" viewBox="-100 -100 200 200" id="gA" aria-hidden="true"></svg>
 <svg class="gear g2" viewBox="-100 -100 200 200" id="gB" aria-hidden="true"></svg>
 <svg class="gear g3" viewBox="-100 -100 200 200" id="gC" aria-hidden="true"></svg>
+</div>
 <div class="app">
 <aside class="side">
   <div class="brand">Steam Workers</div>
@@ -94,6 +98,7 @@ footer .links{display:flex;gap:18px;margin-bottom:8px}
     <a href="#download" class="cur"><span class="ru">Скачать</span><span class="en">Download</span></a>
     <a href="#about"><span class="ru">Что умеет</span><span class="en">What it does</span></a>
     <a href="#how"><span class="ru">Как устроено</span><span class="en">How it works</span></a>
+    <a href="#android"><span class="ru">Android</span><span class="en">Android</span></a>
     <a href="#safety"><span class="ru">Безопасность</span><span class="en">Safety</span></a>
     <a href="#start"><span class="ru">Быстрый старт</span><span class="en">Quick start</span></a>
     <a href="#faq"><span class="ru">Частые вопросы</span><span class="en">FAQ</span></a>
@@ -110,11 +115,12 @@ footer .links{display:flex;gap:18px;margin-bottom:8px}
     <span class="ru">Бесплатные нейросети для написания программ. Нажмите «Войти через OpenRouter», потом «Открыть программу для кода»: нейросеть выбирать не нужно, а если одна перестанет отвечать, программа сама возьмёт другую.</span>
     <span class="en">Free AI models for coding. Press "Войти через OpenRouter" (sign in with OpenRouter), then "Открыть программу для кода" (open the coding app): there is no model to pick, and if one stops answering the program switches to another by itself.</span>
   </p>
-<p class="lead2"><span class="ru">Работает в Windows, macOS и Linux. Бесплатно, код открыт.</span><span class="en">Works on Windows, macOS and Linux. Free and open source.</span></p>
+<p class="lead2"><span class="ru">Работает в Windows, macOS, Linux и на телефонах Android. Бесплатно, код открыт.</span><span class="en">Works on Windows, macOS, Linux and Android phones. Free and open source.</span></p>
 <div class="dl" id="download">
     <a class="btn dlbtn" data-os="mac" href="https://github.com/matreya-org/steam-workers/releases/download/v0.2.0/steam-workers-0.2.0-macos-universal.zip"><span class="rec-tag"><span class="ru">для вашей системы</span><span class="en">for your system</span></span><span class="dl-t"><span class="ru">Скачать для macOS</span><span class="en">Download for macOS</span></span><span class="dl-s"><span class="ru">Apple Silicon и Intel</span><span class="en">Apple Silicon and Intel</span></span></a>
     <a class="btn dlbtn" data-os="win" href="https://github.com/matreya-org/steam-workers/releases/download/v0.2.0/steam-workers-0.2.0-windows-x86_64.zip"><span class="rec-tag"><span class="ru">для вашей системы</span><span class="en">for your system</span></span><span class="dl-t"><span class="ru">Скачать для Windows</span><span class="en">Download for Windows</span></span><span class="dl-s"><span class="ru">x86-64</span><span class="en">x86-64</span></span></a>
     <a class="btn dlbtn" data-os="linux" href="https://github.com/matreya-org/steam-workers/releases/download/v0.2.0/steam-workers-0.2.0-linux-x86_64.tar.gz"><span class="rec-tag"><span class="ru">для вашей системы</span><span class="en">for your system</span></span><span class="dl-t"><span class="ru">Скачать для Linux</span><span class="en">Download for Linux</span></span><span class="dl-s"><span class="ru">x86-64</span><span class="en">x86-64</span></span></a>
+    <a class="btn dlbtn" data-os="android" href="https://github.com/matreya-org/steam-workers/releases/download/android-v0.1.0/steam-workers-android-0.1.0.apk"><span class="rec-tag"><span class="ru">для вашей системы</span><span class="en">for your system</span></span><span class="dl-t"><span class="ru">Скачать для Android</span><span class="en">Download for Android</span></span><span class="dl-s"><span class="ru">APK, телефоны на arm64</span><span class="en">APK, arm64 phones</span></span></a>
   </div>
   <p class="dl-note"><span class="ru">Предварительная версия. Программа без подписи разработчика, поэтому macOS и Windows при первом запуске покажут предупреждение (как нажать, написано в шаге 2). Файлы лежат на GitHub. <a href="https://github.com/matreya-org/steam-workers/releases">Все версии</a></span><span class="en">Preview version. The program is not signed by a developer, so macOS and Windows will show a warning on first launch (how to click through it is in step 2). Files are hosted on GitHub. <a href="https://github.com/matreya-org/steam-workers/releases">All versions</a></span></p>
 </header>
@@ -208,6 +214,48 @@ footer .links{display:flex;gap:18px;margin-bottom:8px}
     <li class="en">OpenCode talks to the router as it would to any AI service. The router picks a free model and switches to the next one on an error or silence.</li>
     <li class="en">When you close OpenCode the program waits about a minute (the spend counter updates with a delay) and checks the key's spend. Any growth stops everything until you look at it.</li>
   </ol>
+</section>
+
+<section class="plate" id="android" aria-labelledby="h-android">
+  <h2 id="h-android"><span class="ru">Версия для Android</span><span class="en">Android version</span></h2>
+  <p class="ru">Всё работает прямо на телефоне: OpenCode и роутер бесплатных моделей внутри приложения, компьютер не нужен. Это предварительная версия для телефонов с процессором arm64 и Android 8 или новее. В Google Play её нет, ставится вручную.</p>
+  <p class="en">Everything runs on the phone itself: OpenCode and the free-model router are inside the app, no computer needed. This is a preview for arm64 phones with Android 8 or newer. It is not on Google Play and is installed by hand.</p>
+  <div class="cards">
+    <article class="card">
+      <h3><span class="ru">Локальная разработка</span><span class="en">Local development</span></h3>
+      <p class="ru">Нейросеть пишет код в рабочей папке на телефоне. В приложении есть <code>bun</code> и <code>bunx</code> (среда запуска JavaScript и менеджер пакетов). Кнопка «Предпросмотр» сразу показывает готовый сайт, а в строке адреса можно открыть любой порт локального сервера, который запустила нейросеть.</p>
+      <p class="en">The model writes code in a work folder on the phone. The app has <code>bun</code> and <code>bunx</code> (a JavaScript runtime and package manager). The "Предпросмотр" (Preview) button shows the finished site at once, and the address bar opens any port of a local server the model started.</p>
+    </article>
+    <article class="card">
+      <h3><span class="ru">Лучше всего: сайты и приложения для Android</span><span class="en">Best for websites and Android apps</span></h3>
+      <p class="ru">Сайты пишутся и проверяются на месте. Для приложений Android нейросеть пишет полный исходный код (Gradle и Kotlin), но собрать приложение на самом телефоне нельзя: нет Android SDK. Сборка выполняется в облачном сервисе сборки.</p>
+      <p class="en">Websites are written and checked right there. For Android apps the model writes the full source code (Gradle and Kotlin), but an app cannot be built on the phone itself because there is no Android SDK. The build runs in an online build service.</p>
+    </article>
+    <article class="card">
+      <h3><span class="ru">Вход и лимит как на компьютере</span><span class="en">Same sign-in and limit as on a computer</span></h3>
+      <p class="ru">Вход через OpenRouter одной кнопкой, лимит трат на ключе 0.5, модели переключаются сами. Ключ хранится только в закрытой папке приложения.</p>
+      <p class="en">One-button sign-in with OpenRouter, the key spend limit is 0.5, models switch by themselves. The key is kept only in the app's private folder.</p>
+    </article>
+  </div>
+  <ol class="steps">
+    <li>
+      <h3><span class="ru">Скачайте и установите</span><span class="en">Download and install</span></h3>
+      <p class="ru">Нажмите «Скачать для Android» вверху страницы и откройте файл. Android спросит разрешение ставить приложения из этого источника (браузера или «Файлов»): разрешите. Система может предупредить о неизвестном разработчике: приложение не из Google Play. Подлинность можно проверить по отпечатку сертификата ниже.</p>
+      <p class="en">Press "Download for Android" at the top of the page and open the file. Android asks to allow installing apps from this source (the browser or Files): allow it. The system may warn about an unknown developer because the app is not from Google Play. You can check authenticity with the certificate fingerprint below.</p>
+    </li>
+    <li>
+      <h3><span class="ru">Войдите и откройте OpenCode</span><span class="en">Sign in and open OpenCode</span></h3>
+      <p class="ru">Нажмите «Войти и открыть OpenCode», в браузере нажмите «Authorize» на сайте OpenRouter и вернитесь в приложение. Первый запуск занимает до минуты: распаковывается пакет.</p>
+      <p class="en">Press "Войти и открыть OpenCode", press "Authorize" on the OpenRouter site in the browser and come back to the app. The first start takes up to a minute while the package unpacks.</p>
+    </li>
+    <li>
+      <h3><span class="ru">Попросите сайт и нажмите «Предпросмотр»</span><span class="en">Ask for a site and tap "Предпросмотр"</span></h3>
+      <p class="ru">Например: «Сделай одностраничный сайт кофейни в папке cafe». Когда нейросеть закончит, нажмите «Предпросмотр» и откройте папку <code>/cafe/</code>.</p>
+      <p class="en">For example: "Make a one-page coffee shop site in the folder cafe". When the model finishes, tap "Предпросмотр" and open the folder <code>/cafe/</code>.</p>
+    </li>
+  </ol>
+  <p class="ru dl-note">Отпечаток сертификата подписи (SHA-256): <code>0B:A8:52:E9:E8:67:EF:A4:9B:E9:68:03:C7:7F:38:03:35:D8:E8:14:34:37:B0:0E:DC:DA:DC:FA:62:A9:69:4B</code>. Проверка: <code>apksigner verify --print-certs</code>. Один и тот же ключ подписывает все обновления, поэтому новые версии ставятся поверх и сохраняют ваши данные. Свободные модели могут хранить ваши запросы, не вводите пароли и личные данные.</p>
+  <p class="en dl-note">Signing certificate fingerprint (SHA-256): <code>0B:A8:52:E9:E8:67:EF:A4:9B:E9:68:03:C7:7F:38:03:35:D8:E8:14:34:37:B0:0E:DC:DA:DC:FA:62:A9:69:4B</code>. Check with <code>apksigner verify --print-certs</code>. The same key signs every update, so new versions install over this one and keep your data. Free models may store your prompts: do not enter passwords or personal data.</p>
 </section>
 
 <section class="plate" id="safety" aria-labelledby="h-safety">
@@ -403,7 +451,8 @@ cargo build --release</pre></div>
   gear(document.getElementById('gB'),20,76,95,22);
   gear(document.getElementById('gC'),12,78,95,16);
   var ua=navigator.userAgent||'',pl=navigator.platform||'',os=null;
-  if(/iPhone|iPad|iPod|Android/i.test(ua))os=null;
+  if(/Android/i.test(ua))os='android';
+  else if(/iPhone|iPad|iPod/i.test(ua))os=null;
   else if(/Mac/i.test(pl)||/Macintosh/.test(ua))os='mac';
   else if(/Win/i.test(pl)||/Windows/.test(ua))os='win';
   else if(/Linux|X11|CrOS/i.test(pl+ua))os='linux';
