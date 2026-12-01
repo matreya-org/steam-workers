@@ -6,6 +6,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const AUTH_URL: &str = "https://openrouter.ai/auth";
@@ -48,7 +50,7 @@ const DONE_HTML: &str = "<!doctype html><meta charset=utf-8><title>Steam Workers
 <h2>Готово!</h2><p>Можно закрыть эту вкладку и вернуться в программу Steam Workers.</p></body>";
 
 /// Ждёт код на локальном порту (блокирующе, с общим сроком) и возвращает его.
-fn wait_for_code(listener: TcpListener, total: Duration) -> anyhow::Result<String> {
+fn wait_for_code(listener: TcpListener, total: Duration, cancel: Arc<AtomicBool>) -> anyhow::Result<String> {
     listener.set_nonblocking(true)?;
     let start = Instant::now();
     loop {
@@ -67,6 +69,9 @@ fn wait_for_code(listener: TcpListener, total: Duration) -> anyhow::Result<Strin
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(network("Вход отменён."));
+                }
                 if start.elapsed() > total {
                     return Err(network("Вход не завершён вовремя. Нажмите кнопку входа ещё раз."));
                 }
@@ -78,13 +83,13 @@ fn wait_for_code(listener: TcpListener, total: Duration) -> anyhow::Result<Strin
 }
 
 /// Полный вход: открывает браузер, ждёт код, меняет его на ключ. `open` получает адрес для браузера.
-pub async fn sign_in(open: impl FnOnce(String) + Send, api_base: &str, auth_base: &str, limit: f64, total: Duration) -> anyhow::Result<String> {
+pub async fn sign_in(open: impl FnOnce(String) + Send, api_base: &str, auth_base: &str, limit: f64, total: Duration, cancel: Arc<AtomicBool>) -> anyhow::Result<String> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
     let pkce = new_pkce();
     let callback = format!("http://localhost:{}/callback", port);
     open(auth_url(auth_base, &callback, &pkce.challenge, limit, "Steam Workers"));
-    let code = tokio::task::spawn_blocking(move || wait_for_code(listener, total)).await??;
+    let code = tokio::task::spawn_blocking(move || wait_for_code(listener, total, cancel)).await??;
     let c = crate::openrouter::client();
     let r = c
         .post(format!("{}/auth/keys", api_base))
@@ -119,6 +124,15 @@ mod tests {
         assert_eq!(parse_code("GET /callback?error=denied HTTP/1.1"), None);
     }
 
+    #[test]
+    fn cancel_stops_the_wait() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let cancel = Arc::new(AtomicBool::new(true));
+        let t0 = Instant::now();
+        let r = wait_for_code(l, Duration::from_secs(30), cancel);
+        assert!(r.is_err() && t0.elapsed() < Duration::from_secs(3), "отмена должна прервать ожидание сразу");
+    }
+
     #[tokio::test]
     async fn full_flow_against_fake_openrouter() {
         let app = Router::new().route("/auth/keys", post(|Json(v): Json<Value>| async move {
@@ -148,6 +162,7 @@ mod tests {
             AUTH_URL,
             0.5,
             Duration::from_secs(10),
+            Arc::new(AtomicBool::new(false)),
         )
         .await
         .unwrap();

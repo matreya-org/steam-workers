@@ -14,13 +14,12 @@ struct Shared {
     note: String,      // последнее сообщение для пользователя
     note_is_error: bool,
     launching: bool,
-    answer: String,
+    signin_url: String,
 }
 
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
     Start,
-    Docs,
     Code,
     Status,
     Expert,
@@ -48,7 +47,7 @@ pub struct App {
     shared: Arc<Mutex<Shared>>,
     page: Page,
     manual_key: String,
-    question: String,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
     settings: Settings,
     confirm_launch: bool,
     autostart_done: bool,
@@ -71,14 +70,13 @@ impl App {
             rt,
             shared: Arc::new(Mutex::new(Shared::default())),
             page: match std::env::var("STEAMWORKERS_PAGE").as_deref() {
-                Ok("docs") => Page::Docs,
                 Ok("code") => Page::Code,
                 Ok("status") => Page::Status,
                 Ok("expert") => Page::Expert,
                 _ => Page::Start,
             },
             manual_key: String::new(),
-            question: String::new(),
+            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             settings: load_settings(),
             confirm_launch: false,
             autostart_done: false,
@@ -144,16 +142,23 @@ impl App {
             }
             s.busy = "Жду, пока вы нажмёте «Authorize» в открывшемся окне браузера…".into();
             s.note.clear();
+            s.signin_url.clear();
         }
+        self.cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+        let cancel = self.cancel.clone();
+        let (sh_url, cx_url) = (shared.clone(), ctx.clone());
         self.rt.spawn(async move {
             let res = oauth::sign_in(
-                |url| {
+                move |url| {
+                    sh_url.lock().unwrap().signin_url = url.clone();
+                    cx_url.request_repaint();
                     let _ = opener::open(url);
                 },
                 &openrouter::upstream_base(),
                 oauth::AUTH_URL,
                 launch::MAX_AGENT_KEY_LIMIT,
                 Duration::from_secs(600),
+                cancel,
             )
             .await;
             Self::finish_key(&shared, &ctx, res.map_err(|e| e.to_string())).await;
@@ -192,6 +197,7 @@ impl App {
         {
             let mut s = shared.lock().unwrap();
             s.busy.clear();
+            s.signin_url.clear();
             match outcome {
                 Ok((_, true)) => {
                     s.note = texts::KEY_OK.into();
@@ -271,6 +277,19 @@ impl App {
                 ui.label(&s.busy);
             });
         }
+        if !s.signin_url.is_empty() {
+            ui.label(texts::LINK_HELP);
+            let mut url = s.signin_url.clone();
+            ui.add(egui::TextEdit::singleline(&mut url).desired_width(560.0));
+            ui.horizontal(|ui| {
+                if ui.button(texts::BTN_COPY).clicked() {
+                    ui.ctx().copy_text(s.signin_url.clone());
+                }
+                if ui.button(texts::BTN_CANCEL).clicked() {
+                    self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            });
+        }
         if !s.note.is_empty() {
             let color = if s.note_is_error { egui::Color32::from_rgb(255, 150, 120) } else { egui::Color32::from_rgb(140, 220, 160) };
             ui.colored_label(color, &s.note);
@@ -294,7 +313,7 @@ impl eframe::App for App {
             ui.add_space(12.0);
             ui.label(egui::RichText::new("Steam Workers").size(22.0).strong());
             ui.add_space(12.0);
-            for (p, label) in [(Page::Start, "Начало"), (Page::Docs, "Документы"), (Page::Code, "Программа для кода"), (Page::Status, "Состояние"), (Page::Expert, "Для опытных")] {
+            for (p, label) in [(Page::Start, "Начало"), (Page::Code, "Программа для кода"), (Page::Status, "Состояние"), (Page::Expert, "Для опытных")] {
                 if ui.selectable_label(self.page == p, label).clicked() {
                     self.page = p;
                 }
@@ -306,7 +325,6 @@ impl eframe::App for App {
                 ui.set_max_width(640.0);
                 match self.page {
                     Page::Start => self.page_start(ui, &s),
-                    Page::Docs => self.page_docs(ui, &s),
                     Page::Code => self.page_code(ui, &s),
                     Page::Status => self.page_status(ui, &s),
                     Page::Expert => self.page_expert(ui),
@@ -357,99 +375,6 @@ impl App {
         }
     }
 
-    fn create_docs(&self) {
-        let shared = self.shared.clone();
-        let ctx = self.ctx.clone();
-        match crate::workers::load(texts::DOCS_NAME) {
-            Ok(_) => {}
-            Err(_) => {
-                let role = crate::workers::role_text("reader");
-                if let Err(e) = crate::workers::create_worker(texts::DOCS_NAME, &role, &["opencode".to_string(), "claude".to_string()]) {
-                    Self::set_note(&shared, &ctx, texts::plain_error(&e.to_string()), true);
-                    return;
-                }
-            }
-        }
-        let _ = std::fs::create_dir_all(crate::workers::materials_dir(texts::DOCS_NAME));
-        let _ = opener::open(crate::workers::materials_dir(texts::DOCS_NAME));
-        Self::set_note(&shared, &ctx, texts::DOCS_FOLDER_HELP, false);
-    }
-
-    fn ask_docs(&mut self) {
-        let q = self.question.trim().to_string();
-        if q.is_empty() {
-            return;
-        }
-        let shared = self.shared.clone();
-        let ctx = self.ctx.clone();
-        if crate::workers::material_files(texts::DOCS_NAME).is_empty() {
-            Self::set_note(&shared, &ctx, texts::DOCS_NO_FILES, true);
-            return;
-        }
-        {
-            let mut s = shared.lock().unwrap();
-            if !s.busy.is_empty() {
-                return;
-            }
-            s.busy = texts::ASK_WAIT.into();
-            s.note.clear();
-            s.answer.clear();
-        }
-        self.rt.spawn(async move {
-            let res = crate::workers::ask_worker(texts::DOCS_NAME, &q, false).await;
-            let mut s = shared.lock().unwrap();
-            s.busy.clear();
-            match res {
-                Ok((path, ok)) => {
-                    s.answer = std::fs::read_to_string(&path).unwrap_or_default();
-                    if !ok {
-                        s.note = "Пригодного ответа не получено: подробности ниже. Попробуйте ещё раз через минуту.".into();
-                        s.note_is_error = true;
-                    }
-                }
-                Err(e) => {
-                    s.note = texts::plain_error(&e.to_string());
-                    s.note_is_error = true;
-                }
-            }
-            drop(s);
-            ctx.request_repaint();
-        });
-    }
-
-    fn page_docs(&mut self, ui: &mut egui::Ui, s: &Shared) {
-        ui.heading(texts::CARD_DOCS_TITLE);
-        ui.label(texts::CARD_DOCS_TEXT);
-        let ready = s.key_present && !s.halted;
-        if !ready {
-            ui.colored_label(egui::Color32::from_rgb(255, 200, 120), "Сначала получите ключ в разделе «Начало».");
-        }
-        let exists = crate::workers::load(texts::DOCS_NAME).is_ok();
-        if !exists {
-            if ui.add_enabled(ready, egui::Button::new(texts::BTN_DOCS_CREATE)).clicked() {
-                self.create_docs();
-            }
-        } else {
-            let n = crate::workers::material_files(texts::DOCS_NAME).len();
-            ui.label(format!("{}: {}", texts::STATUS_HELPER_YES, n));
-            if ui.button(texts::BTN_DOCS_OPEN).clicked() {
-                self.create_docs();
-            }
-            ui.separator();
-            ui.label(texts::ASK_HINT);
-            ui.add(egui::TextEdit::multiline(&mut self.question).desired_rows(3).desired_width(560.0));
-            if ui.add_enabled(ready && s.busy.is_empty(), egui::Button::new(texts::ASK_BTN)).clicked() {
-                self.ask_docs();
-            }
-        }
-        self.note_ui(ui, s);
-        if !s.answer.is_empty() {
-            ui.separator();
-            ui.label(egui::RichText::new(texts::ASK_HOWTO_READ).italics());
-            ui.add(egui::TextEdit::multiline(&mut s.answer.clone()).desired_width(560.0).desired_rows(14).interactive(true));
-        }
-    }
-
     fn page_code(&mut self, ui: &mut egui::Ui, s: &Shared) {
         ui.heading(texts::CODE_TITLE);
         ui.label(texts::CODE_TEXT);
@@ -478,11 +403,6 @@ impl App {
         };
         if let Some(n) = s.free_remaining {
             ui.label(format!("Бесплатных запросов на сегодня осталось: {}", n));
-        }
-        if crate::workers::load(texts::DOCS_NAME).is_ok() {
-            ui.label(format!("{}: {}", texts::STATUS_HELPER_YES, crate::workers::material_files(texts::DOCS_NAME).len()));
-        } else {
-            ui.label(texts::STATUS_HELPER_NO);
         }
         if s.halted {
             ui.colored_label(egui::Color32::from_rgb(255, 150, 120), texts::STATUS_HALT);
