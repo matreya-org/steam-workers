@@ -1,13 +1,16 @@
 #![allow(dead_code)]
 mod chain;
 mod errors;
+mod gui;
 mod guards;
 mod keystore;
 mod launch;
+mod oauth;
 mod openrouter;
 mod paths;
 mod router;
 mod state;
+mod texts;
 
 use clap::{Parser, Subcommand};
 use errors::SwError;
@@ -36,7 +39,7 @@ enum Cmd {
 async fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.cmd {
         None => {
-            println!("steam-workers: запустите `steam-workers --help`. Окно появится в следующей фазе.");
+            // окно открывается в main() на главном потоке (требование macOS)
             Ok(())
         }
         Some(Cmd::Launch { target }) => launch::launch(&target).await,
@@ -83,10 +86,17 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     }
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
     let cli = Cli::parse();
-    if let Err(e) = run(cli).await {
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("не удалось запустить среду выполнения");
+    if cli.cmd.is_none() {
+        if let Err(e) = gui::run(rt.handle().clone()) {
+            eprintln!("{}", e);
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Err(e) = rt.block_on(run(cli)) {
         let code = e.downcast_ref::<SwError>().map(|s| s.code()).unwrap_or(1);
         eprintln!("{}", e);
         std::process::exit(code);

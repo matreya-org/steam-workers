@@ -209,6 +209,10 @@ fn desktop_running(exe: &std::path::Path) -> bool {
 
 /// Запускает программу для кода и держит роутер, пока она работает. После закрытия сверяет расход ключа.
 pub async fn launch(target: &str) -> anyhow::Result<()> {
+    launch_with(target, &|m: String| eprintln!("{}", m)).await
+}
+
+pub async fn launch_with(target: &str, say: &(dyn Fn(String) + Send + Sync)) -> anyhow::Result<()> {
     paths::ensure()?;
     let (key, info) = check_ready(true).await?;
     let store = Store::new(paths::state_file());
@@ -236,7 +240,7 @@ pub async fn launch(target: &str) -> anyhow::Result<()> {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()?;
-            eprintln!("OpenCode запущен. Роутер работает, пока окно открыто. Закройте OpenCode, чтобы завершить.");
+            say("OpenCode запущен. Роутер работает, пока окно открыто. Закройте OpenCode, чтобы завершить.".to_string());
             tokio::task::spawn_blocking(move || child.wait()).await??
         }
         "claude" => {
@@ -255,7 +259,7 @@ pub async fn launch(target: &str) -> anyhow::Result<()> {
         }
         other => return refused(format!("Неизвестная программа: {} (допустимо: opencode, claude)", other)),
     };
-    eprintln!("Программа закрыта ({}). Жду 45 секунд: счётчик расхода обновляется с задержкой.", status);
+    say(format!("Программа закрыта ({}). Жду 45 секунд: счётчик расхода обновляется с задержкой.", status));
     tokio::time::sleep(Duration::from_secs(45)).await;
     let after = openrouter::key_info(&openrouter::client(), &openrouter::upstream_base(), &key).await?;
     let st = store.load();
@@ -264,7 +268,7 @@ pub async fn launch(target: &str) -> anyhow::Result<()> {
         store.update(|s| s.halt = true)?;
         return Err(SwError::Halted(format!("Расход ключа вырос на ${:.6}. Всё остановлено ради вашей безопасности.", after.usage - base)).into());
     }
-    eprintln!("Расход за сессию: 0.");
+    say("Расход за сессию: 0.".to_string());
     let _ = run.inner;
     Ok(())
 }

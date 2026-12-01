@@ -49,3 +49,7 @@ pub fn ensure() -> std::io::Result<()> {
     }
     Ok(())
 }
+
+pub fn settings_file() -> PathBuf {
+    data_dir().join("gui-settings.json")
+}
