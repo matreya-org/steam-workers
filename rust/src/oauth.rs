@@ -94,7 +94,7 @@ pub async fn sign_in(open: impl FnOnce(String) + Send, api_base: &str, auth_base
     // код действует 10 минут и расходуется только при успешном обмене: временный сбой сети можно повторить
     let mut last = String::new();
     let mut resp = None;
-    for i in 0..3u64 {
+    for _ in 0..12u64 {
         match c
             .post(format!("{}/auth/keys", api_base))
             .json(&serde_json::json!({"code": code, "code_verifier": pkce.verifier, "code_challenge_method": "S256"}))
@@ -114,7 +114,7 @@ pub async fn sign_in(open: impl FnOnce(String) + Send, api_base: &str, auth_base
                     s = x.source();
                 }
                 last = format!("{}{}", e, chain);
-                tokio::time::sleep(Duration::from_millis(1500 * (i + 1))).await;
+                tokio::time::sleep(Duration::from_millis(3000)).await;
             }
         }
     }

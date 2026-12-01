@@ -202,6 +202,8 @@ class MainActivity : Activity() {
 
     private fun signIn() {
         log("12. Вход через OpenRouter: запускаю программу входа")
+        // пока открыт браузер, приложение в фоне: служба переднего плана сохраняет доступ в сеть
+        try { startForegroundService(Intent(this, DiagService::class.java)) } catch (_: Throwable) {}
         try {
             val pb = ProcessBuilder("${applicationInfo.nativeLibraryDir}/${Engine.ROUTER}", "sign-in").redirectErrorStream(true)
             pb.environment().putAll(Engine.routerEnv(this))
@@ -221,6 +223,7 @@ class MainActivity : Activity() {
                 }
             }
             log("   программа входа завершилась, код ${p.waitFor()}")
+            startService(Intent(this, DiagService::class.java).setAction(DiagService.ACTION_STOP))
         } catch (e: Throwable) {
             log("12. НЕТ: ${e.javaClass.simpleName}: ${e.message?.take(160)}")
         }
