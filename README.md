@@ -1,71 +1,60 @@
-# Steam Workers — воркеры-исследователи на бесплатных моделях
+# Steam Workers — бесплатные нейросети для кода с автопереключением
 
 *English summary below.*
 
-Небольшая программа без зависимостей (только стандартная библиотека Python 3.9+). Что она делает:
+Программа на Rust для Windows, macOS и Linux. Она сама подключает **бесплатные модели OpenRouter** к программе для кода [OpenCode](https://opencode.ai) (или Claude Code) и **сама переключает модель**, если одна перестала отвечать. Модель выбирать не нужно.
 
-- **Воркер** — именованный исследователь с ролью и папкой публичных материалов. Отвечает на вопросы бесплатными моделями OpenRouter (`:free`),
-  при отказе переключается на запасные модели, помечает, какие утверждения подтверждены вашим текстом, а какие взяты «из памяти» модели.
-  Он не ищет в сети и не пишет код.
-- **MCP-инструмент.** Воркер подключается к OpenCode, Claude Code (с плагином EGM) и Antigravity как инструмент `ask_<имя>`.
-- **Двигатели.** Запуск OpenCode и Claude Code на бесплатных моделях OpenRouter или на локальной LM Studio, в изолированной среде.
-- **Стимпанк-лаунчер.** Локальная страница с манометрами расхода, лампами предохранителей и кнопками.
+- **Простое окно для новичков.** Одна кнопка «Войти через OpenRouter» (ключ создаётся сам, с лимитом расходов $0.5) и одна кнопка «Открыть программу для кода». Есть галочка автозапуска.
+- **Локальный роутер `free-auto`.** Работает на вашем компьютере (127.0.0.1), принимает запросы в формате OpenAI и Anthropic, берёт только бесплатные модели, при отказе пробует следующие, не отправляет наружу платные параметры.
+- **Изолированная среда.** Программа для кода запускается со своей домашней папкой и своими настройками. Настоящий ключ OpenRouter в неё не попадает: ей выдаётся только одноразовый локальный токен.
+- **Воркеры-исследователи (для опытных).** Именованный читатель с ролью и папкой публичных материалов отвечает бесплатными моделями, помечает, какие утверждения подтверждены вашим текстом, и подключается к OpenCode, Claude Code и Antigravity как MCP-инструмент `ask_<имя>`.
 
 ## Быстрый старт
-**Вариант 1: готовая программа (без Python).** Скачайте архив для своей системы со страницы [Releases](https://github.com/matreya-org/steam-workers/releases)
-(пока это предварительные сборки без подписи разработчика), распакуйте и запустите:
-- **macOS (Apple Silicon):** положите `Steam Workers.app` в папку «Программы» (не запускайте из «Загрузок»: путь попадает в настройки IDE). Первый запуск: двойной щелчок,
-  затем «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть». Сборки для Intel Mac пока нет.
-- **Windows:** в распакованной папке запустите `Steam Workers\\Steam Workers.exe` (простое окно). Если Windows SmartScreen предупредит, нажмите «Подробнее» → «Выполнить в любом случае».
-  Папка `steam-workers` с консольной программой нужна для IDE (MCP-процессы воркеров): не удаляйте её и не разделяйте папки.
-- **Linux:** `tar xzf steam-workers-*.tar.gz && ./steam-workers/steam-workers` откроет простое окно (нужен графический сеанс). `./steam-workers/steam-workers serve` откроет стимпанк-страницу в браузере.
+Скачайте архив для своей системы со страницы [Releases](https://github.com/matreya-org/steam-workers/releases) (пока это предварительные сборки без подписи разработчика) и распакуйте:
+
+- **macOS (Apple Silicon и Intel):** положите `Steam Workers.app` в «Программы» (не запускайте из «Загрузок»: путь попадает в настройки программ). Первый запуск: двойной щелчок, затем «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть».
+- **Windows:** запустите `Steam Workers.exe` из распакованной папки. Если SmartScreen предупредит: «Подробнее» → «Выполнить в любом случае». Файл `steam-workers.exe` рядом нужен для командной строки и MCP: не удаляйте его.
+- **Linux:** `tar xzf steam-workers-*.tar.gz && ./steam-workers/steam-workers-gui` (нужен графический сеанс). Нужны системные библиотеки `libdbus-1`, `libxkbcommon`, OpenGL (есть в обычных рабочих столах).
+
+Дальше в окне:
+1. Нажмите **«Войти через OpenRouter»**, войдите на сайте (на английском) и нажмите «Authorize». Лимит $0.5 подставлен сам, не меняйте его. Если браузер показал пустую страницу, скопируйте ссылку из окна и откройте её в другом браузере.
+2. Откройте раздел **«Программа для кода»** и нажмите **«Открыть программу для кода»**. Должен быть установлен [OpenCode Desktop](https://opencode.ai).
 
 Проверить скачанное: сравните сумму из файла `SHA256SUMS` или выполните `gh attestation verify <файл> --repo matreya-org/steam-workers`.
-Без подписи разработчика программа не проходит автоматическую проверку операционной системы: скачивайте только со страницы Releases этого репозитория.
 
-**Вариант 2: из исходников.** Нужен Python 3.9 или новее: `python start.py` (простое окно на tkinter; если tkinter нет, откроется веб-страница). Стимпанк-страница в браузере: `python start.py serve`.
+Данные (состояние, журнал, воркеры, отчёты) лежат в `~/.steam-workers/` (переменная `STEAMWORKERS_HOME` меняет путь). Ключ хранится в системном хранилище (Связка ключей macOS, Диспетчер учётных данных Windows, Secret Service в Linux); если оно недоступно, ключ попадёт в файл с правами владельца.
 
-**Дальше (оба варианта).**
-1. Для агентов нужны [OpenCode](https://opencode.ai) и/или [Claude Code](https://claude.com/claude-code); для режима LM Studio: [LM Studio](https://lmstudio.ai).
-2. Создайте ключ на https://openrouter.ai/settings/keys **с лимитом расходов не больше $0.5** (деньги на счёт класть не нужно).
-3. В сейфе на странице вставьте ключ. В готовых программах `keyring` уже внутри: ключ хранится в системном хранилище
-   (Связка ключей macOS, Диспетчер учётных данных Windows, Secret Service в Linux). Если хранилище недоступно, ключ попадёт в файл `~/.steam-workers/key`
-   с правами владельца, и страница это сообщит. В варианте из исходников для системного хранилища поставьте `pip install keyring`.
-4. Если переносите программу в другую папку, выполните `steam-workers repair`: пути воркеров в настройках Antigravity перепишутся.
-
-Данные (состояние, отчёты, воркеры, материалы) лежат в `~/.steam-workers/` (переменная `STEAMWORKERS_HOME` меняет путь), в репозиторий ничего не пишется.
+## Командная строка
+```
+steam-workers                         # окно (в Windows оконная программа: Steam Workers.exe)
+steam-workers launch opencode         # запустить OpenCode Desktop через роутер
+steam-workers launch claude           # запустить Claude Code в терминале через роутер
+steam-workers status                  # ключ, лимит, расход, состояние защиты
+steam-workers chain                   # текущая цепочка бесплатных моделей
+steam-workers key-set                 # сохранить ключ (читается из стандартного ввода)
+steam-workers router                  # только роутер (для проверки)
+steam-workers ask "вопрос" [--worker имя] [--cross]
+steam-workers worker create имя --role reader|critic|compare --target opencode --target claude
+steam-workers worker list | delete имя | repair
+steam-workers mcp имя                 # MCP-сервер воркера (запускают сами программы)
+```
 
 ## Что важно знать до использования
-- **Бесплатные провайдеры могут записывать запросы.** В воркеры и агенты на OpenRouter отправляйте только публичное. Охрана воркера
-  (шаблоны ключей, номера карт, e-mail, ваш `blocklist.txt`) работает по шаблонам и не даёт гарантий.
-- **Агент видит ключ в своём окружении.** Поэтому лаунчер запускает агентов через OpenRouter, только если у ключа лимит расходов не больше $0.5.
-- **Изоляция агента — это не песочница.** Агент получает свою домашнюю папку и свои конфигурации, личные правила и файлы пользователя
-  ему не подсовываются, но по абсолютным путям он может читать то, что доступно вашему пользователю. Разрешения давайте осознанно.
-- **Предохранитель.** После каждой задачи сравнивается расход ключа. Любой рост ставит остановку до ручного разбора (`state.json`).
-- **Ответы воркера — недоверенный текст.** Факты проверяйте по первоисточнику; свежие факты воркер не знает.
-- **Проверено автором только на macOS.** Для Windows и Linux есть самопроверка (`python start.py selftest`), CI на трёх ОС, но живых запусков не было:
-  сообщайте об ошибках в Issues.
+- **Бесплатные провайдеры могут записывать запросы.** Отправляйте только публичное. Охрана воркера (шаблоны ключей, номера карт, e-mail, ваш `blocklist.txt`) работает по шаблонам и не даёт гарантий.
+- **Лимит ключа не больше $0.5 обязателен.** Программа для кода работает от вашего пользователя и могла бы прочитать ключ из хранилища, поэтому запуск без лимита отклоняется. Роутер добавляет ещё один слой, но не заменяет лимит.
+- **Изоляция — это не песочница.** Программа для кода получает свою домашнюю папку и свои настройки, но по абсолютным путям читает то, что доступно вашему пользователю.
+- **Предохранитель.** После сессии сверяется расход ключа. Любой рост останавливает всё до ручного разбора.
+- **Ответы воркера — недоверенный текст.** Факты проверяйте по первоисточнику.
+- **Проверено автором на macOS.** Windows и Linux проходят автоматические проверки в CI (сборка, MCP по stdio, запуск окна), но живых запусков с реальным входом там не было: сообщайте об ошибках в Issues. Режима LM Studio в этой версии нет.
 - Не связано с OpenRouter, OpenCode, Anthropic, Google и LM Studio. Названия принадлежат их владельцам.
 
-## Команды
-```
-python start.py                      # простое окно (в готовой программе: запуск без аргументов)
-python start.py serve                # стимпанк-страница в браузере
-python start.py ask "вопрос" [--worker имя] [--cross]
-python start.py status
-python start.py selftest             # без сети и без ключа
-python start.py repair               # переписать пути воркеров в Antigravity после переезда
-python start.py keycheck             # проверить запись и чтение ключа в хранилище
-```
+## Сборка из исходников
+Нужен Rust (stable). `cd rust && cargo test` — тесты; `cargo build --release` — программы `steam-workers` и `steam-workers-gui`. Готовые архивы собирает `python packaging/package_rust.py` (только упаковка; сама сборка на Rust), проверка собранного: `python packaging/smoke_rust.py`. Устройство описано в `docs/rust-rewrite-design.md`.
 
 ## Чем это не является
-Не замена поиску в сети и не гарантия точности: на экспериментах автора воркер уверенно путал детали цепочек фактов
-(ошибка в номерах RFC при уверенности 0,9). Он хорош как честный читатель приложенных текстов и как критик.
+Не замена поиску в сети и не гарантия точности: воркер хорош как честный читатель приложенных текстов и как критик, но уверенно путает детали цепочек фактов.
 
 ---
 
 ## English summary
-Steam Workers is a dependency-free Python 3.9+ tool: named research workers on free OpenRouter models (`:free`) with a fallback chain, exposed as
-MCP tools (`ask_<name>`) to OpenCode, Claude Code (with the EGM plugin) and Antigravity, plus launchers that run OpenCode / Claude Code on free models or on local LM Studio
-in an isolated environment, behind a steampunk local web page. Create an OpenRouter key with a spend limit of at most $0.5, run `python start.py`, paste the key into the vault.
-Free providers may log prompts: send only public data. Agent isolation is not a sandbox. Tested by the author on macOS only; Windows and Linux are covered by a self-test and CI, not by live runs. MIT licence.
+Steam Workers is a Rust program for Windows, macOS and Linux that connects **free OpenRouter models** to OpenCode (or Claude Code) and **switches models automatically** when one stops responding. A local router (`free-auto`, 127.0.0.1) accepts OpenAI and Anthropic style requests, uses only free models, fails over on errors and never forwards paid parameters. A simple window offers one button to sign in with OpenRouter (the new key gets a $0.50 spend limit) and one button to open OpenCode in an isolated environment that never sees the real key. Advanced users get research workers exposed as MCP tools (`ask_<name>`) for OpenCode, Claude Code and Antigravity, plus a command line. Free providers may log prompts: send only public data. Isolation is not a sandbox. Tested live by the author on macOS only; Windows and Linux are covered by CI builds and smoke tests. MIT licence.
