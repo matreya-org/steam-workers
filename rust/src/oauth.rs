@@ -91,13 +91,28 @@ pub async fn sign_in(open: impl FnOnce(String) + Send, api_base: &str, auth_base
     open(auth_url(auth_base, &callback, &pkce.challenge, limit, "Steam Workers"));
     let code = tokio::task::spawn_blocking(move || wait_for_code(listener, total, cancel)).await??;
     let c = crate::openrouter::client();
-    let r = c
-        .post(format!("{}/auth/keys", api_base))
-        .json(&serde_json::json!({"code": code, "code_verifier": pkce.verifier, "code_challenge_method": "S256"}))
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await
-        .map_err(|e| network(format!("Не удалось получить ключ: {}", e)))?;
+    // код действует 10 минут и расходуется только при успешном обмене: временный сбой сети можно повторить
+    let mut last = String::new();
+    let mut resp = None;
+    for i in 0..3u64 {
+        match c
+            .post(format!("{}/auth/keys", api_base))
+            .json(&serde_json::json!({"code": code, "code_verifier": pkce.verifier, "code_challenge_method": "S256"}))
+            .timeout(Duration::from_secs(30))
+            .send()
+            .await
+        {
+            Ok(r) => {
+                resp = Some(r);
+                break;
+            }
+            Err(e) => {
+                last = format!("{} (причина: {:?})", e, std::error::Error::source(&e).map(|s| s.to_string()));
+                tokio::time::sleep(Duration::from_millis(1500 * (i + 1))).await;
+            }
+        }
+    }
+    let r = resp.ok_or_else(|| network(format!("Не удалось получить ключ: {}", last)))?;
     if !r.status().is_success() {
         return Err(network(format!("OpenRouter не выдал ключ (ответ {}). Повторите вход.", r.status().as_u16())));
     }

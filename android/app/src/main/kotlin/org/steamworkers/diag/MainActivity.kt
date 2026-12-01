@@ -35,6 +35,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // всё (кнопки и журнал) в одной прокручиваемой колонке
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 24, 24, 24)
@@ -71,13 +72,12 @@ class MainActivity : Activity() {
         button("16. Движок: стоп") { startService(Intent(this, EngineService::class.java).setAction(EngineService.ACTION_STOP)) }
         button("Копировать журнал") { copyLog() }
         button("Поделиться журналом") { shareLog() }
-        scroll.addView(logView)
-        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-        setContentView(root)
-        // с Android 15 содержимое рисуется под системными панелями: отступы берём из системы
-        root.setOnApplyWindowInsetsListener { v, insets ->
+        root.addView(logView)
+        scroll.addView(root)
+        setContentView(scroll)
+        scroll.setOnApplyWindowInsetsListener { v, insets ->
             val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            v.setPadding(24 + b.left, 24 + b.top, 24 + b.right, 24 + b.bottom)
+            v.setPadding(b.left, b.top, b.right, b.bottom)
             insets
         }
         header()
@@ -88,7 +88,6 @@ class MainActivity : Activity() {
         File(filesDir, "diag.log").appendText(line)
         runOnUiThread {
             logView.append(line)
-            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
         }
     }
 
