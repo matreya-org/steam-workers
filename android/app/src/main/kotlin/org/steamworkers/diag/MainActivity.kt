@@ -70,6 +70,7 @@ class MainActivity : Activity() {
         button("14. Движок: что сейчас") { log("движок: ${EngineService.status}, работает: ${EngineService.running}") }
         button("15. Окно OpenCode") { startActivity(Intent(this, WebActivity::class.java)) }
         button("16. Движок: стоп") { startService(Intent(this, EngineService::class.java).setAction(EngineService.ACTION_STOP)) }
+        button("17. Сеть программы-роутера (net-test)") { thread { netTest() } }
         button("Копировать журнал") { copyLog() }
         button("Поделиться журналом") { shareLog() }
         root.addView(logView)
@@ -184,6 +185,19 @@ class MainActivity : Activity() {
         runBun("файлы (statx)", "-e", "const fs=require('fs');fs.writeFileSync(process.env.HOME+'/bun-probe.txt','ok');console.log(fs.statSync(process.env.HOME+'/bun-probe.txt').size)")
         runBun("сеть (HTTPS)", "-e", "fetch('https://openrouter.ai/api/v1/models').then(r=>console.log('HTTP',r.status)).catch(e=>console.log('ERR',String(e)))")
         runBun("локальный сервер", "-e", "const s=Bun.serve({port:0,fetch(){return new Response('ok')}});fetch('http://127.0.0.1:'+s.port).then(r=>r.text()).then(t=>{console.log('serve',t);s.stop()})")
+    }
+
+    private fun netTest() {
+        log("17. Проверка сети программой-роутером (как её запускает приложение)")
+        try {
+            val pb = ProcessBuilder("${applicationInfo.nativeLibraryDir}/${Engine.ROUTER}", "net-test").redirectErrorStream(true)
+            pb.environment().putAll(Engine.routerEnv(this))
+            val p = pb.start()
+            p.inputStream.bufferedReader().forEachLine { log("   $it") }
+            log("   код ${p.waitFor()}")
+        } catch (e: Throwable) {
+            log("17. НЕТ: ${e.javaClass.simpleName}: ${e.message?.take(160)}")
+        }
     }
 
     private fun signIn() {
