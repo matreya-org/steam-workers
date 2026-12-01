@@ -63,11 +63,29 @@ class WebActivity : Activity() {
                 c.setRequestProperty("Authorization", "Basic " + Base64.encodeToString("opencode:${EngineService.password}".toByteArray(), Base64.NO_WRAP))
                 c.outputStream.use { it.write("{}".toByteArray()) }
                 val code = JSONObject(c.inputStream.bufferedReader().readText()).getString("code")
+                ensureFirstSession(port)
                 runOnUiThread { web.loadUrl("http://127.0.0.1:$port/auth/connect/$code") }
             } catch (e: Throwable) {
                 runOnUiThread { web.loadUrl("http://127.0.0.1:$port/") }
             }
         }
+    }
+
+    /** При первом запуске создаём пустую сессию в рабочей папке: тогда проект появляется в интерфейсе без ручного добавления. */
+    private fun ensureFirstSession(port: Int) {
+        val marker = java.io.File(filesDir, ".first-session")
+        if (marker.exists()) return
+        try {
+            val c = URL("http://127.0.0.1:$port/api/session").openConnection() as HttpURLConnection
+            c.requestMethod = "POST"
+            c.connectTimeout = 3000
+            c.readTimeout = 8000
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.setRequestProperty("Authorization", "Basic " + Base64.encodeToString("opencode:${EngineService.password}".toByteArray(), Base64.NO_WRAP))
+            c.outputStream.use { it.write("{}".toByteArray()) }
+            if (c.responseCode in 200..299) marker.writeText("1")
+        } catch (_: Throwable) {}
     }
 
     @Deprecated("Deprecated in Java")
