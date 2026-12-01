@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.system.Os
 import android.system.OsConstants
 import android.view.View
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -66,6 +67,12 @@ class MainActivity : Activity() {
         scroll.addView(logView)
         root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
+        // с Android 15 содержимое рисуется под системными панелями: отступы берём из системы
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            v.setPadding(24 + b.left, 24 + b.top, 24 + b.right, 24 + b.bottom)
+            insets
+        }
         header()
     }
 
