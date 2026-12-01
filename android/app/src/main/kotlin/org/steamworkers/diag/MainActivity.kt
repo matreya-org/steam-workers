@@ -1,0 +1,179 @@
+package org.steamworkers.diag
+
+import android.Manifest
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.system.Os
+import android.system.OsConstants
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.concurrent.thread
+
+/** Диагностика без внешних библиотек. Показывает результаты на экране; ключи и токены не выводит. */
+class MainActivity : Activity() {
+    private lateinit var logView: TextView
+    private lateinit var scroll: ScrollView
+    private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 24, 24, 24)
+        }
+        scroll = ScrollView(this)
+        logView = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 12f
+            setTextIsSelectable(true)
+        }
+        fun button(text: String, action: () -> Unit) {
+            root.addView(Button(this).apply {
+                this.text = text
+                isAllCaps = false
+                setOnClickListener { action() }
+            })
+        }
+        button("Запустить всё (1-4)") { runAll() }
+        button("1. HTTPS из Rust (встроенные сертификаты)") { thread { checkHttps() } }
+        button("2. Локальный сервер: Rust к самому себе") { thread { checkRustLoopback() } }
+        button("3. Локальный сервер: Kotlin по открытому HTTP") { thread { checkKotlinLoopback() } }
+        button("4. Вставка из буфера обмена") { checkClipboard() }
+        button("5. Открыть браузер (Intent)") { openBrowser() }
+        button("6. Проверка перехвата паники") { log("паника: " + Native.testPanic()) }
+        button("7. Служба: старт") { startDiagService() }
+        button("8. Служба: что с ней сейчас") { thread { serviceStatus() } }
+        button("9. Служба: стоп") { startService(Intent(this, DiagService::class.java).setAction(DiagService.ACTION_STOP)) }
+        button("Копировать журнал") { copyLog() }
+        button("Поделиться журналом") { shareLog() }
+        scroll.addView(logView)
+        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
+        header()
+    }
+
+    private fun log(msg: String) {
+        val line = "${fmt.format(Date())} $msg\n"
+        File(filesDir, "diag.log").appendText(line)
+        runOnUiThread {
+            logView.append(line)
+            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        }
+    }
+
+    private fun header() {
+        Native.installPanicHook(File(filesDir, "panic.log").absolutePath)
+        val page = try { Os.sysconf(OsConstants._SC_PAGESIZE) } catch (e: Throwable) { -1 }
+        log("устройство: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+        log("ABI: ${Build.SUPPORTED_ABIS.joinToString()} · размер страницы памяти: $page")
+        log("Rust: ${Native.info()}")
+        val panic = File(filesDir, "panic.log")
+        if (panic.exists() && panic.length() > 0) log("ПАНИКА С ПРОШЛОГО ЗАПУСКА:\n" + panic.readText().take(1500))
+    }
+
+    private fun runAll() {
+        thread {
+            checkHttps()
+            checkRustLoopback()
+            checkKotlinLoopback()
+            runOnUiThread { checkClipboard() }
+        }
+    }
+
+    private fun checkHttps() {
+        log("1. HTTPS /models (без ключа)…")
+        log("   " + Native.httpsGet("https://openrouter.ai/api/v1/models"))
+    }
+
+    private fun checkRustLoopback() {
+        val port = Native.startEcho()
+        if (port <= 0) { log("2. НЕТ: сервер не запустился"); return }
+        log("2. Rust к самому себе, порт $port: " + Native.selfConnect(port))
+    }
+
+    private fun checkKotlinLoopback() {
+        val port = Native.startEcho()
+        if (port <= 0) { log("3. НЕТ: сервер не запустился"); return }
+        try {
+            val c = URL("http://127.0.0.1:$port/").openConnection() as HttpURLConnection
+            c.connectTimeout = 3000
+            c.readTimeout = 3000
+            val body = c.inputStream.bufferedReader().readText()
+            log("3. Kotlin по HTTP на 127.0.0.1: код ${c.responseCode}, ответ «$body»")
+        } catch (e: Throwable) {
+            log("3. НЕТ: ${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+
+    private fun checkClipboard() {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val t = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+        if (t.isNullOrEmpty()) {
+            log("4. Буфер пуст или недоступен. Скопируйте любой текст и нажмите ещё раз.")
+        } else {
+            // содержимое не показываем: только длина и признак ключа
+            log("4. Буфер обмена: ${t.length} знаков, начинается с «sk-»: ${t.startsWith("sk-")}")
+        }
+    }
+
+    private fun openBrowser() {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://openrouter.ai/")))
+            log("5. Intent на браузер отправлен")
+        } catch (e: Throwable) {
+            log("5. НЕТ: ${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+
+    private fun startDiagService() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            log("7. Нужно разрешение на уведомления: подтвердите окно и нажмите «Служба: старт» ещё раз")
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+            return
+        }
+        try {
+            startForegroundService(Intent(this, DiagService::class.java))
+            log("7. Служба запущена. Уйдите на главный экран, выключите экран, подождите 5-10 минут, потом вернитесь и нажмите 8.")
+        } catch (e: Throwable) {
+            log("7. НЕТ: ${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+
+    private fun serviceStatus() {
+        val hb = File(filesDir, "heartbeat.log")
+        if (!hb.exists()) { log("8. Отметок нет: служба ещё не запускалась"); return }
+        val lines = hb.readLines()
+        log("8. Отметок: ${lines.size}. Первая: ${lines.first()}")
+        log("   Последняя: ${lines.last()}")
+        val port = File(filesDir, "echo-port.txt").takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull()
+        if (port != null) log("   Служба отвечает на порту $port: " + Native.selfConnect(port))
+    }
+
+    private fun copyLog() {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("журнал", logView.text))
+        log("журнал скопирован в буфер обмена")
+    }
+
+    private fun shareLog() {
+        val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, logView.text.toString())
+        startActivity(Intent.createChooser(i, "Поделиться журналом"))
+    }
+}

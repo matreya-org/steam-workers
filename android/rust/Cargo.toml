@@ -1,0 +1,22 @@
+[package]
+name = "steamworkers_diag"
+version = "0.0.1"
+edition = "2021"
+description = "Diagnostic native library for the Steam Workers Android spike (TLS, loopback, panic hook)"
+
+[lib]
+name = "steamworkers_diag"
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = "0.21.1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+tokio = { version = "1", features = ["rt", "time", "net"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true
+panic = "unwind"

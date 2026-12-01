@@ -1,0 +1,72 @@
+name: android-diag
+# Диагностический APK первого этапа Android-версии. Собирается только здесь (на Маке нет Android SDK).
+# Результат: артефакт с APK и отчёт статических проверок. Ничего не публикуется.
+on:
+  workflow_dispatch:
+  push:
+    paths: ["android/**", ".github/workflows/android-diag.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Rust target and cargo-ndk
+        run: |
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --locked
+      - name: Build the native library (16 KB page alignment)
+        working-directory: android/rust
+        env:
+          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          echo "NDK: $ANDROID_NDK_HOME"
+          cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release --locked
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+        with:
+          gradle-version: "8.10.2"
+      - name: Build the APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Static checks of the APK
+        run: |
+          set -u
+          APK=$(ls android/app/build/outputs/apk/debug/*.apk | head -1)
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          mkdir -p out
+          cp "$APK" out/steam-workers-diag.apk
+          {
+            echo "== build-tools: $BT"
+            echo "== aapt2 badging"; "$BT/aapt2" dump badging "$APK" | grep -E "^package|sdkVersion|targetSdk|uses-permission|native-code|application-label:" 
+            echo "== apksigner verify"; "$BT/apksigner" verify --verbose --print-certs "$APK" | head -12
+            echo "== zipalign 16 KB"; "$BT/zipalign" -c -P 16 4 "$APK" && echo "zipalign: OK (16 KB)" || echo "zipalign: НЕ ВЫРОВНЕНО под 16 KB"
+            echo "== libsteamworkers_diag.so"
+            rm -rf x && mkdir x && unzip -q -o "$APK" 'lib/*' -d x
+            ls -la x/lib/*/
+            readelf -d x/lib/arm64-v8a/libsteamworkers_diag.so | grep -E "NEEDED|SONAME"
+            echo "-- сегменты LOAD (выравнивание в последней колонке, 0x4000 = 16 KB):"
+            readelf -lW x/lib/arm64-v8a/libsteamworkers_diag.so | grep LOAD
+            echo "-- символы JNI:"
+            nm -D --defined-only x/lib/arm64-v8a/libsteamworkers_diag.so | grep Java_ || true
+            echo "== проверки манифеста"
+            for k in 'android:allowBackup="false"' 'android:exported="false"' 'foregroundServiceType="specialUse"' 'android.permission.INTERNET'; do
+              grep -q "$k" android/app/src/main/AndroidManifest.xml && echo "есть: $k" || { echo "НЕТ: $k"; exit 1; }
+            done
+            ! grep -q 'usesCleartextTraffic' android/app/src/main/AndroidManifest.xml && echo "нет общего разрешения на открытый HTTP: хорошо"
+          } 2>&1 | tee out/report.txt
+          "$BT/apksigner" verify "$APK"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: steam-workers-diag-apk
+          path: out/
+          if-no-files-found: error
