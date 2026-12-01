@@ -5,12 +5,15 @@ mod gui;
 mod guards;
 mod keystore;
 mod launch;
+mod mcp;
 mod oauth;
 mod openrouter;
 mod paths;
+mod research;
 mod router;
 mod state;
 mod texts;
+mod workers;
 
 use clap::{Parser, Subcommand};
 use errors::SwError;
@@ -34,6 +37,40 @@ enum Cmd {
     Chain,
     /// Сохранить ключ OpenRouter (читается со стандартного ввода)
     KeySet,
+    /// Задать вопрос воркеру-исследователю (без --worker: по памяти модели, без материалов)
+    Ask {
+        question: String,
+        #[arg(long)]
+        worker: Option<String>,
+        #[arg(long)]
+        cross: bool,
+    },
+    /// MCP-сервер воркера (его запускают программы для кода)
+    Mcp { name: String },
+    /// Управление воркерами
+    Worker {
+        #[command(subcommand)]
+        cmd: WorkerCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum WorkerCmd {
+    /// Список воркеров
+    List,
+    /// Создать воркера: роль reader | critic | compare или свой текст
+    Create {
+        name: String,
+        #[arg(long, default_value = "reader")]
+        role: String,
+        /// куда подключить: opencode, claude, antigravity (можно несколько)
+        #[arg(long = "target")]
+        targets: Vec<String>,
+    },
+    /// Удалить воркера
+    Delete { name: String },
+    /// Переписать записи Antigravity под текущий путь программы
+    Repair,
 }
 
 async fn run(cli: Cli) -> anyhow::Result<()> {
@@ -67,6 +104,34 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             let m = openrouter::models(&openrouter::client(), &openrouter::upstream_base(), &key).await?;
             for (i, id) in chain::build_chain(&m).iter().enumerate() {
                 println!("{:>2}. {}", i + 1, id);
+            }
+            Ok(())
+        }
+        Some(Cmd::Ask { question, worker, cross }) => {
+            let (path, ok) = match worker {
+                Some(w) => workers::ask_worker(&w, &question, cross).await?,
+                None => research::ask(&research::Ctx::from_env()?, &question, &[], cross, None, None).await?,
+            };
+            println!("{}{}", if ok { "готово: " } else { "без ответа: " }, path.display());
+            Ok(())
+        }
+        Some(Cmd::Mcp { name }) => mcp::run(&name).await,
+        Some(Cmd::Worker { cmd }) => {
+            match cmd {
+                WorkerCmd::List => {
+                    for n in workers::list_workers() {
+                        let w = workers::load(&n)?;
+                        println!("{} · подключён: {}", n, if w.targets.is_empty() { "никуда".to_string() } else { w.targets.join(", ") });
+                    }
+                }
+                WorkerCmd::Create { name, role, targets } => {
+                    for note in workers::create_worker(&name, &workers::role_text(&role), &targets)? {
+                        println!("{}", note);
+                    }
+                    println!("Воркер {} создан. Материалы кладите в {}", name, workers::materials_dir(&name).display());
+                }
+                WorkerCmd::Delete { name } => println!("{}", workers::delete_worker(&name)?),
+                WorkerCmd::Repair => println!("переписаны записи Antigravity для воркеров: {}", workers::repair()?.join(", ")),
             }
             Ok(())
         }

@@ -53,3 +53,13 @@ pub fn ensure() -> std::io::Result<()> {
 pub fn settings_file() -> PathBuf {
     data_dir().join("gui-settings.json")
 }
+
+pub fn workers_dir() -> PathBuf {
+    data_dir().join("workers")
+}
+pub fn public_dir() -> PathBuf {
+    data_dir().join("public_materials")
+}
+pub fn reports_dir() -> PathBuf {
+    data_dir().join("reports")
+}

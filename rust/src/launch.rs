@@ -230,7 +230,12 @@ pub async fn launch_with(target: &str, say: &(dyn Fn(String) + Send + Sync)) -> 
             }
             let cfg_dir = paths::oc_config().join("opencode");
             std::fs::create_dir_all(&cfg_dir)?;
-            std::fs::write(cfg_dir.join("opencode.json"), serde_json::to_string_pretty(&opencode_config(run.port, &run.token))?)?;
+            let mut conf = opencode_config(run.port, &run.token);
+            let servers = crate::workers::opencode_servers();
+            if !servers.is_empty() {
+                conf["mcp"] = json!({"servers": servers});
+            }
+            std::fs::write(cfg_dir.join("opencode.json"), serde_json::to_string_pretty(&conf)?)?;
             let mut child = Command::new(&exe)
                 .arg(paths::sandbox_dir())
                 .env_clear()
@@ -253,6 +258,12 @@ pub async fn launch_with(target: &str, say: &(dyn Fn(String) + Send + Sync)) -> 
                 if egm.join("plugin.json").exists() {
                     cmd.arg("--plugin-dir").arg(egm);
                 }
+            }
+            let mcp = crate::workers::claude_config();
+            if mcp["mcpServers"].as_object().map(|o| !o.is_empty()).unwrap_or(false) {
+                let mf = paths::agent_dir().join("mcp-claude.json");
+                std::fs::write(&mf, serde_json::to_string_pretty(&mcp)?)?;
+                cmd.arg("--mcp-config").arg(mf);
             }
             let mut child = cmd.spawn()?;
             tokio::task::spawn_blocking(move || child.wait()).await??
