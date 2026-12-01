@@ -3,375 +3,210 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Steam Workers: помощники на бесплатных моделях, которые читают ваши тексты</title>
-<meta name="description" content="Steam Workers: небольшая Python-программа без зависимостей. Отправляет ваш вопрос и ваши тексты бесплатной модели OpenRouter и работает как MCP-инструмент в OpenCode, Claude Code и Antigravity.">
+<title>Steam Workers: бесплатные нейросети для кода с автопереключением</title>
+<meta name="description" content="Steam Workers: программа для Windows, macOS и Linux. Одна кнопка входа в OpenRouter и одна кнопка запуска OpenCode на бесплатных нейросетях, которые переключаются сами.">
 <style>
-:root{
-  --brass:#c9a24b; --brass-d:#8a6a2a; --brass-l:#f0d58a; --copper:#b4663a; --coal:#17110c; --oak:#2a1d12;
-  --ink:#2a1a06; --glow:#ffcf6b; --red:#d6452f; --green:#58c26a; --paper:#f3e2b3;
-  --font:Copperplate,"Copperplate Gothic Light","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;
-  --body:"Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;
-  --mono:"American Typewriter","SFMono-Regular",Menlo,Consolas,"Courier New",monospace;
+:root{--bg:#1b1b1b;--side:#171717;--line:#2e2e2e;--text:#a9a9a9;--strong:#e8e8e8;--sel:#005c80;--btn:#2b2b2b;--btn-h:#363636;--warn:#ffc878;--bad:#ff9678;--ok:#8cdca0;
+--sans:system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 var(--sans)}
+.en{display:none}html[lang="en"] .en{display:revert}html[lang="en"] .ru{display:none}
+a{color:#6cb6e0}a:hover{color:#9fd3f0}
+code{font-family:var(--mono);font-size:.9em;background:#262626;border:1px solid var(--line);border-radius:4px;padding:1px 5px;color:#cfcfcf}
+.app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
+.side{position:sticky;top:0;align-self:start;height:100vh;background:var(--side);border-right:1px solid var(--line);padding:22px 14px;display:flex;flex-direction:column;gap:6px;overflow:auto}
+.brand{font-size:22px;font-weight:700;color:#fff;margin:0 0 16px 8px;letter-spacing:.2px}
+.side nav{display:flex;flex-direction:column;gap:6px}
+.side nav a{display:block;padding:9px 12px;border-radius:6px;color:#cfcfcf;text-decoration:none}
+.side nav a:hover{background:var(--btn)}
+.side nav a.cur{background:var(--sel);color:#fff}
+.langs{margin-top:auto;display:flex;gap:8px;padding:8px}
+.btn,button.btn{display:inline-block;background:var(--btn);color:#dcdcdc;border:0;border-radius:6px;padding:9px 16px;text-decoration:none;font:inherit;cursor:pointer}
+.btn:hover{background:var(--btn-h);color:#fff}
+.btn.small{padding:6px 12px}.btn[aria-pressed="true"]{background:var(--sel);color:#fff}
+.content{padding:34px 44px 40px;max-width:880px}
+.hero{padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:6px}
+.lead{font-size:21px;line-height:1.5;color:var(--strong);margin:0 0 10px}
+.lead2{margin:0 0 20px}
+.dl{display:flex;flex-wrap:wrap;gap:12px;margin:6px 0 12px}
+.dlbtn{display:flex;flex-direction:column;gap:2px;min-width:200px;padding:14px 18px;background:var(--btn);border-radius:8px;position:relative}
+.dlbtn .dl-t{color:#fff;font-weight:600;font-size:17px}.dlbtn .dl-s{font-size:13px;color:#8d8d8d}
+.dlbtn .rec-tag{display:none;font-size:12px;color:#7fd0a0;margin-bottom:2px}
+.dlbtn.rec{background:var(--sel)}.dlbtn.rec .rec-tag{display:block}.dlbtn.rec .dl-s{color:#bfe2f0}
+.dl-note{font-size:14px;color:#8d8d8d;max-width:700px}
+section.plate{padding:26px 0 8px;border-bottom:1px solid var(--line)}
+section.plate:last-of-type{border-bottom:0}
+h2{font-size:28px;font-weight:600;color:#f2f2f2;margin:0 0 14px}
+h3{font-size:19px;font-weight:600;color:var(--strong);margin:18px 0 8px}
+p{margin:0 0 12px}ul,ol{padding-left:22px;margin:0 0 12px}li{margin-bottom:6px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px;margin:8px 0}
+.card{background:#222;border:1px solid var(--line);border-radius:8px;padding:6px 18px 8px}
+.card h3{margin-top:12px}
+.warn{border-left:3px solid var(--warn);background:#241f17;padding:10px 14px;border-radius:0 6px 6px 0;margin:0 0 12px;color:#d8c9a8}
+.warn b{color:var(--warn)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:26px}
+.steps{list-style:none;counter-reset:s;padding:0;margin:14px 0}
+.steps>li{counter-increment:s;position:relative;padding:4px 0 10px 52px}
+.steps>li::before{content:counter(s);position:absolute;left:0;top:6px;width:34px;height:34px;border-radius:50%;background:var(--sel);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700}
+.steps h3{margin-top:4px}
+.explain li{color:#b9b9b9}
+.diagram{background:#171717;border:1px solid var(--line);border-radius:10px;padding:14px;margin:8px 0 16px}
+.diagram svg{display:block;width:100%;height:auto}.diagram .tall{display:none;max-width:420px;margin:0 auto}
+@media (max-width:760px){.diagram .wide{display:none}.diagram .tall{display:block}}
+.dg-t{font-size:15px;fill:#e6e6e6}.dg-h{font-size:13px;fill:#7fc4e8;letter-spacing:.08em;text-transform:uppercase;font-weight:700}.dg-s{font-size:14px;fill:#a9a9a9}
+.dg-b{fill:#222;stroke:#4a4a4a;stroke-width:2}.dg-w{fill:#12303d;stroke:#2e8fb8;stroke-width:2.5}.dg-g{fill:#1d1d1d;stroke:#7a6a3a;stroke-width:2;stroke-dasharray:7 5}
+.dg-a{stroke:#8fcbe8;stroke-width:3;fill:none}.dg-d{stroke:#8cdca0;stroke-width:2.5;fill:none;stroke-dasharray:8 6}.dg-ah{fill:#8fcbe8}.dg-dh{fill:#8cdca0}
+details{border:1px solid var(--line);border-radius:8px;margin:0 0 10px;background:#202020}
+details>summary{cursor:pointer;padding:12px 16px;color:var(--strong);font-weight:600;list-style:none}
+details>summary::-webkit-details-marker{display:none}
+details>summary::before{content:"▸";display:inline-block;margin-right:10px;color:#7fc4e8;transition:transform .15s}
+details[open]>summary::before{transform:rotate(90deg)}
+details>div{padding:0 18px 8px 36px}
+.adv-item{border-top:1px solid var(--line);margin-top:10px;padding-top:2px}.adv-item:first-child{border-top:0;margin-top:0}
+.code{background:#141414;border:1px solid var(--line);border-radius:6px;padding:12px 14px;overflow:auto;margin:0 0 12px}
+.code pre{margin:0;font:13.5px/1.5 var(--mono);color:#cfcfcf}
+footer{border-top:1px solid var(--line);margin-top:26px;padding-top:16px;font-size:14px;color:#8d8d8d}
+footer .links{display:flex;gap:18px;margin-bottom:8px}
+@media (max-width:820px){
+ .app{grid-template-columns:1fr}
+ .side{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;padding:12px;gap:8px}
+ .brand{margin:0 12px 0 4px;font-size:19px}.side nav{flex-direction:row;flex-wrap:wrap}.langs{margin:0 0 0 auto;padding:0}
+ .content{padding:22px 16px 30px}.two{grid-template-columns:1fr}.lead{font-size:19px}
 }
-*{box-sizing:border-box}
-html{scroll-behavior:smooth}
-html,body{margin:0;min-height:100%}
-body{
-  font-family:var(--body);color:var(--paper);letter-spacing:.01em;line-height:1.55;font-size:17px;
-  background:
-    radial-gradient(ellipse at 50% -10%,rgba(255,190,90,.22),transparent 55%),
-    radial-gradient(ellipse at 50% 120%,rgba(0,0,0,.7),transparent 60%),
-    repeating-linear-gradient(90deg,rgba(255,255,255,.018) 0 2px,transparent 2px 7px),
-    linear-gradient(180deg,#241811,#120c07 70%);
-  background-attachment:fixed;overflow-x:hidden;
-}
-/* переключение языка: без JS видна русская версия */
-.en{display:none}
-html[lang="en"] .en{display:revert}
-html[lang="en"] .ru{display:none}
-/* шестерни и пар на фоне */
-.gear{position:fixed;opacity:.13;z-index:0;pointer-events:none;color:var(--brass)}
+/* фон с шестерёнками (как на прежнем сайте), приглушён под тёмный дизайн */
+.gear{position:fixed;opacity:.07;z-index:0;pointer-events:none;color:#6cb6e0}
 .g1{left:-90px;top:60px;width:380px;animation:spin 60s linear infinite}
 .g2{right:-110px;top:340px;width:460px;animation:spin 80s linear infinite reverse}
-.g3{left:8%;bottom:-120px;width:300px;animation:spin 45s linear infinite}
+.g3{left:18%;bottom:-120px;width:300px;animation:spin 45s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-.puff{position:fixed;top:90px;right:9%;width:90px;height:90px;border-radius:50%;z-index:0;pointer-events:none;
-  background:radial-gradient(circle,rgba(255,255,255,.35),rgba(255,255,255,0) 70%);filter:blur(10px);opacity:0;animation:rise 9s ease-out infinite}
-.puff:nth-of-type(2){animation-delay:3s;right:11%}.puff:nth-of-type(3){animation-delay:6s;right:7%}
-@keyframes rise{0%{transform:translateY(0) scale(.5);opacity:0}15%{opacity:.5}100%{transform:translateY(-260px) scale(2.6);opacity:0}}
-@media (prefers-reduced-motion:reduce){
-  .gear,.puff,.cogspin{animation:none!important}
-  .puff{display:none}
-  html{scroll-behavior:auto}
-}
-
-/* Copperplate только для заголовков и подписей: в длинном тексте он читается плохо */
-h1,h2,h3,h4,.btn,nav.toc,summary,.stat th,.stat caption,.steps>li::before,.skip{font-family:var(--font)}
-.skip{position:absolute;left:12px;top:-60px;z-index:10;padding:10px 16px;background:var(--brass-l);color:var(--ink);font-weight:700;border-radius:8px;text-decoration:none}
-.skip:focus{top:10px}
-main,header.top,footer{position:relative;z-index:1;max-width:1100px;margin:0 auto;padding-left:22px;padding-right:22px}
-header.top{text-align:center;padding-top:26px}
-header.top h1{font-size:clamp(26px,6.4vw,58px);margin:0;font-weight:700;letter-spacing:.14em;text-transform:uppercase;
-  background:linear-gradient(180deg,#fff0b8,#e0b457 45%,#8a6320);-webkit-background-clip:text;background-clip:text;color:transparent;
-  filter:drop-shadow(0 3px 0 #2b1706) drop-shadow(0 0 16px rgba(255,190,80,.35))}
-header.top .lead{max-width:760px;margin:14px auto 0;font-size:clamp(17px,2.4vw,20px);color:#f6e7bd}
-header.top .lead2{margin:8px auto 0;font-size:16px;color:var(--brass-l)}
-header.top .rule{height:14px;margin:18px auto 0;max-width:760px;
-  background:linear-gradient(90deg,transparent,var(--brass) 20%,var(--brass-l) 50%,var(--brass) 80%,transparent);
-  clip-path:polygon(0 50%,6% 0,94% 0,100% 50%,94% 100%,6% 100%);opacity:.85}
-.tools{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;align-items:center;margin:20px 0 6px}
-nav.toc{display:flex;flex-wrap:wrap;gap:6px 18px;justify-content:center;margin:14px 0 4px;font-size:14px;letter-spacing:.12em;text-transform:uppercase}
-nav.toc a{color:var(--brass-l);text-decoration:none;padding:6px 4px;border-bottom:1px solid transparent}
-nav.toc a:hover{border-bottom-color:var(--brass-l)}
-main{padding-top:18px;padding-bottom:30px}
-
-/* латунная плита с заклёпками */
-.plate{
-  position:relative;border-radius:12px;padding:28px 32px 26px;margin-bottom:26px;color:var(--ink);
-  background:
-    radial-gradient(circle at 13px 13px,#4a3515 0 3px,#e8c978 4px 6px,transparent 7px),
-    radial-gradient(circle at calc(100% - 13px) 13px,#4a3515 0 3px,#e8c978 4px 6px,transparent 7px),
-    radial-gradient(circle at 13px calc(100% - 13px),#4a3515 0 3px,#e8c978 4px 6px,transparent 7px),
-    radial-gradient(circle at calc(100% - 13px) calc(100% - 13px),#4a3515 0 3px,#e8c978 4px 6px,transparent 7px),
-    repeating-linear-gradient(100deg,rgba(255,255,255,.07) 0 1px,transparent 1px 5px),
-    linear-gradient(145deg,#ecd08a,#d2aa57 45%,#c6a04c 70%,#dcb865);
-  box-shadow:inset 0 0 0 2px #6d4f1c,inset 0 0 0 5px rgba(255,235,170,.35),inset 0 0 40px rgba(60,35,5,.3),0 12px 26px rgba(0,0,0,.6);
-  scroll-margin-top:12px;
-}
-.plate h2{margin:0 0 16px;font-size:clamp(17px,3.6vw,22px);letter-spacing:.16em;text-transform:uppercase;color:var(--ink);
-  text-shadow:0 1px 0 rgba(255,236,170,.7);display:flex;align-items:center;gap:12px}
-.plate h2::before,.plate h2::after{content:"";flex:1;min-width:14px;height:2px;background:linear-gradient(90deg,transparent,#6d4f1c,transparent)}
-.plate h3{margin:0 0 6px;font-size:16px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink)}
-.plate p{margin:0 0 12px}
-.plate a{color:#3a1a00;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px;font-weight:700}
-.plate a:hover{background:rgba(255,255,255,.35)}
-.plate ul,.plate ol{margin:0 0 12px;padding-left:22px}
-.plate li{margin:6px 0}
-code{font-family:var(--mono);font-size:.9em;letter-spacing:0;background:rgba(42,26,6,.14);padding:1px 6px;border-radius:5px;word-break:break-word}
-
-:focus-visible{outline:3px solid #1b0f02;box-shadow:0 0 0 6px var(--glow);border-radius:6px}
-
-/* кнопки */
-.btn{
-  font:inherit;font-weight:700;letter-spacing:.14em;text-transform:uppercase;font-size:14px;cursor:pointer;display:inline-block;text-decoration:none;
-  color:var(--ink);padding:11px 20px;border-radius:9px;border:2px solid #4a3210;
-  background:linear-gradient(180deg,#f6dc8c,#d1a443 48%,#a97c2a 52%,#d8b052);
-  box-shadow:0 5px 0 #5a3f12,0 9px 14px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.7);
-  text-shadow:0 1px 0 rgba(255,240,190,.8);transition:transform .08s,box-shadow .08s,filter .2s}
-.btn:hover{filter:brightness(1.08)}
-.btn:active,.btn[aria-pressed="true"]{transform:translateY(4px);box-shadow:0 1px 0 #5a3f12,0 3px 6px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.5)}
-.btn[aria-pressed="true"]{background:linear-gradient(180deg,#c99a38,#a97c2a);}
-.btn.small{padding:8px 14px;font-size:13px;min-width:56px;text-align:center}
-.langs{display:flex;gap:10px}
-
-/* карточки */
-.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:6px}
-@media (max-width:700px){.cards{grid-template-columns:1fr}}
-.card{background:linear-gradient(160deg,#3b2a14,#1d1409);border:2px solid #6a4d1c;border-radius:10px;padding:16px 16px 14px;color:var(--paper);
-  box-shadow:inset 0 0 18px rgba(0,0,0,.65)}
-.card h3{color:var(--brass-l)}
-.card p{margin:0;font-size:15.5px}
-.card code{background:rgba(255,235,170,.14);color:#fff0c4}
-
-/* схема */
-.diagram{background:linear-gradient(160deg,#241608,#120c06);border:2px solid #5c4318;border-radius:10px;padding:14px;box-shadow:inset 0 0 22px #000;margin:4px 0 16px}
-.diagram svg{display:block;width:100%;height:auto}
-.diagram .tall{display:none;max-width:420px;margin:0 auto}
-@media (max-width:760px){.diagram .wide{display:none}.diagram .tall{display:block}}
-.dg-t{font-family:var(--font);font-size:15px;fill:#f6e7bd;letter-spacing:.04em}
-.dg-h{font-family:var(--font);font-size:14px;fill:var(--brass-l);letter-spacing:.14em;text-transform:uppercase;font-weight:700}
-.dg-s{font-family:var(--font);font-size:14px;fill:#e8cf90}
-.dg-b{fill:#2a1d10;stroke:#c9a24b;stroke-width:2.5}
-.dg-w{fill:#3b2a14;stroke:#f0d58a;stroke-width:3}
-.dg-g{fill:#2a1408;stroke:#e6a73a;stroke-width:2.5;stroke-dasharray:7 5}
-.dg-a{stroke:#f0d58a;stroke-width:3;fill:none}
-.dg-d{stroke:#9be3a8;stroke-width:2.5;fill:none;stroke-dasharray:8 6}
-.dg-ah{fill:#f0d58a}
-.dg-dh{fill:#9be3a8}
-.explain{counter-reset:s}
-.explain li{margin:8px 0}
-
-/* заметки о безопасности */
-.warn{background:rgba(42,26,6,.12);border-left:6px solid #6d2a12;padding:12px 16px;border-radius:0 8px 8px 0;margin:0 0 12px}
-.warn b{color:#5a1c06}
-.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px}
-.stat{width:100%;border-collapse:collapse;font-size:16px;margin:6px 0 12px}
-.stat th,.stat td{text-align:left;padding:8px 10px;border-bottom:1px solid rgba(60,35,5,.45);vertical-align:top}
-.stat th{font-size:13px;letter-spacing:.12em;text-transform:uppercase}
-.stat caption{text-align:left;font-size:13px;letter-spacing:.1em;text-transform:uppercase;padding:0 0 6px;font-weight:700}
-.ok{color:#14461f;font-weight:700}.wait{color:#5a3a00;font-weight:700}.no{color:#6d1a0a;font-weight:700}
-
-/* быстрый старт */
-.steps{list-style:none;padding:0;margin:0;counter-reset:st}
-.steps>li{counter-increment:st;position:relative;padding:4px 0 14px 54px;margin:0}
-.steps>li::before{content:counter(st);position:absolute;left:0;top:0;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;
-  font-weight:700;font-size:18px;color:#f6e7bd;background:radial-gradient(circle at 35% 30%,#6b4b17,#2a1a06);border:2px solid #f0d58a;box-shadow:0 2px 4px rgba(0,0,0,.5)}
-.code{background:#120c06;border:2px solid #5c4318;border-radius:8px;padding:12px 14px;margin:8px 0;overflow-x:auto;box-shadow:inset 0 0 18px #000;color:#f6e7bd}
-.code pre{margin:0;font-family:var(--mono);font-size:14.5px;line-height:1.6;letter-spacing:0;white-space:pre}
-.os{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin:8px 0 6px}
-.os>div{background:rgba(42,26,6,.10);border:2px solid rgba(80,55,15,.55);border-radius:10px;padding:12px 14px}
-.os h4{margin:0 0 4px;font-size:15px;letter-spacing:.14em;text-transform:uppercase}
-.os p{margin:0 0 6px;font-size:15.5px}
-.os .code{margin:6px 0 0}
-
-/* FAQ */
-details{background:linear-gradient(160deg,#3b2a14,#1d1409);border:2px solid #6a4d1c;border-radius:10px;margin:0 0 10px;color:var(--paper);box-shadow:inset 0 0 14px rgba(0,0,0,.6)}
-summary{cursor:pointer;padding:13px 16px;font-weight:700;letter-spacing:.06em;color:var(--brass-l);list-style:none;display:flex;gap:10px;align-items:baseline}
-summary::-webkit-details-marker{display:none}
-summary::before{content:"+";font-size:20px;width:20px;flex:none;text-align:center;color:var(--glow)}
-details[open] summary::before{content:"−"}
-details>div{padding:0 18px 14px 46px}
-details p{margin:0 0 8px}
-details a{color:#ffe2a0}
-details code{background:rgba(255,235,170,.14);color:#fff0c4}
-
-.dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;max-width:860px;margin:22px auto 8px}
-.dlbtn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:20px 12px 16px;min-height:104px;font-size:15px;line-height:1.25;position:relative;text-align:center}
-.dlbtn .dl-t{font-size:clamp(15px,2.2vw,18px)}
-.dlbtn .dl-s{font-size:12px;letter-spacing:.08em;text-transform:none;font-weight:400}
-.dlbtn .rec-tag{display:none;position:absolute;top:-11px;left:50%;transform:translateX(-50%);white-space:nowrap;padding:2px 10px;border-radius:20px;background:#1b0f02;color:var(--glow);border:1px solid var(--glow);font-size:11px;letter-spacing:.06em;text-transform:none;font-weight:700;text-shadow:none}
-.dlbtn.rec{outline:3px solid var(--glow);outline-offset:3px}
-.dlbtn.rec .rec-tag{display:block}
-.dl-note{max-width:760px;margin:10px auto 0;font-size:15px;color:#d9bd7a}
-.dl-note a{color:var(--brass-l)}
-.dl-note+.tools{margin-top:16px}
-details.adv{margin-top:18px}
-details.adv>div{padding:4px 20px 16px}
-.adv-item{padding:10px 0;border-top:1px solid rgba(240,213,138,.25)}
-.adv-item:first-child{border-top:0}
-.adv-item h3{color:var(--brass-l)!important}
-.adv-item p{margin:0 0 8px}
-.adv-item a{color:#ffe2a0}
-.adv-item code{background:rgba(255,235,170,.14);color:#fff0c4}
-@media (max-width:620px){.dl{grid-template-columns:1fr;max-width:380px;gap:20px}.dlbtn{min-height:84px}details.adv>div{padding:4px 14px 14px}}
-footer{padding-top:8px;padding-bottom:50px;text-align:center;color:#d9bd7a;font-size:15px}
-footer a{color:var(--brass-l)}
-footer .links{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;margin:12px 0}
-
-@media (max-width:560px){
-  body{font-size:16.5px}
-  main,header.top,footer{padding-left:14px;padding-right:14px}
-  .plate{padding:24px 20px 22px}
-  .steps>li{padding-left:48px}
-  .stat{font-size:15px}.stat th,.stat td{padding:8px 5px}.stat thead th{font-size:11px;letter-spacing:.06em}
-  details>div{padding-left:18px}
-}
+@media (prefers-reduced-motion:reduce){.gear{animation:none!important}}
+.side,.content{position:relative;z-index:1}
 </style>
 </head>
 <body>
 <svg class="gear g1" viewBox="-100 -100 200 200" id="gA" aria-hidden="true"></svg>
 <svg class="gear g2" viewBox="-100 -100 200 200" id="gB" aria-hidden="true"></svg>
 <svg class="gear g3" viewBox="-100 -100 200 200" id="gC" aria-hidden="true"></svg>
-<div class="puff" aria-hidden="true"></div><div class="puff" aria-hidden="true"></div><div class="puff" aria-hidden="true"></div>
-
-<a class="skip" href="#about"><span class="ru">К содержанию</span><span class="en">Skip to content</span></a>
-
-<header class="top">
-  <h1>Steam Workers</h1>
-  <p class="lead">
-    <span class="ru">Небольшая программа на Python без зависимостей: отправляет ваш вопрос и ваши тексты бесплатной модели OpenRouter и работает как MCP-инструмент в OpenCode, Claude Code и Antigravity.</span>
-    <span class="en">A small dependency-free Python program: it sends your question and your texts to a free OpenRouter model and works as an MCP tool in OpenCode, Claude Code and Antigravity.</span>
-  </p>
-  <p class="lead2"><span class="ru">В интернете не ищет, код не пишет, в деталях ошибается.</span><span class="en">It does not search the web, does not write code, and makes mistakes in details.</span></p>
-  <div class="rule" aria-hidden="true"></div>
-  <div class="dl" id="download">
-    <a class="btn dlbtn" data-os="mac" href="https://github.com/matreya-org/steam-workers/releases/download/v0.1.1/steam-workers-0.1.1-macos-arm64.zip"><span class="rec-tag"><span class="ru">для вашей системы</span><span class="en">for your system</span></span><span class="dl-t"><span class="ru">Скачать для macOS</span><span class="en">Download for macOS</span></span><span class="dl-s"><span class="ru">только Apple Silicon</span><span class="en">Apple Silicon only</span></span></a>
-    <a class="btn dlbtn" data-os="win" href="https://github.com/matreya-org/steam-workers/releases/download/v0.1.1/steam-workers-0.1.1-windows-x86_64.zip"><span class="rec-tag"><span class="ru">для вашей системы</span><span class="en">for your system</span></span><span class="dl-t"><span class="ru">Скачать для Windows</span><span class="en">Download for Windows</span></span><span class="dl-s">x86-64</span></a>
-    <a class="btn dlbtn" data-os="linux" href="https://github.com/matreya-org/steam-workers/releases/download/v0.1.1/steam-workers-0.1.1-linux-x86_64.tar.gz"><span class="rec-tag"><span class="ru">для вашей системы</span><span class="en">for your system</span></span><span class="dl-t"><span class="ru">Скачать для Linux</span><span class="en">Download for Linux</span></span><span class="dl-s">x86-64</span></a>
-  </div>
-  <p class="dl-note"><span class="ru">Предварительная версия. Программа без подписи, поэтому macOS и Windows при первом запуске покажут предупреждение (как нажать, написано в шаге 2). Mac с процессором Intel не поддерживается. Файлы лежат на GitHub. <a href="https://github.com/matreya-org/steam-workers/releases">Все версии</a></span><span class="en">Preview version. The program is not signed, so macOS and Windows will show a warning on first launch (how to click through it is in step 2). Macs with an Intel processor are not supported. Files are hosted on GitHub. <a href="https://github.com/matreya-org/steam-workers/releases">All versions</a></span></p>
-  <div class="tools">
-    <a class="btn" href="https://github.com/matreya-org/steam-workers"><span class="ru">Репозиторий на GitHub</span><span class="en">Repository on GitHub</span></a>
-    <div class="langs" role="group" aria-label="Язык / Language">
-      <button class="btn small" type="button" data-lang="ru" aria-pressed="true" lang="ru">RU</button>
-      <button class="btn small" type="button" data-lang="en" aria-pressed="false" lang="en">EN</button>
-    </div>
-  </div>
-  <nav class="toc" aria-label="Разделы / Sections">
+<div class="app">
+<aside class="side">
+  <div class="brand">Steam Workers</div>
+  <nav aria-label="Разделы / Sections">
+    <a href="#download" class="cur"><span class="ru">Скачать</span><span class="en">Download</span></a>
     <a href="#about"><span class="ru">Что умеет</span><span class="en">What it does</span></a>
     <a href="#how"><span class="ru">Как устроено</span><span class="en">How it works</span></a>
     <a href="#safety"><span class="ru">Безопасность</span><span class="en">Safety</span></a>
     <a href="#start"><span class="ru">Быстрый старт</span><span class="en">Quick start</span></a>
     <a href="#faq"><span class="ru">Частые вопросы</span><span class="en">FAQ</span></a>
+    <a href="https://github.com/matreya-org/steam-workers">GitHub</a>
   </nav>
+  <div class="langs" role="group" aria-label="Язык / Language">
+    <button class="btn small" type="button" data-lang="ru" aria-pressed="true" lang="ru">RU</button>
+    <button class="btn small" type="button" data-lang="en" aria-pressed="false" lang="en">EN</button>
+  </div>
+</aside>
+<div class="content">
+<header class="hero" id="download">
+<p class="lead">
+    <span class="ru">Бесплатные нейросети для написания программ. Нажмите «Войти через OpenRouter», потом «Открыть программу для кода»: нейросеть выбирать не нужно, а если одна перестанет отвечать, программа сама возьмёт другую.</span>
+    <span class="en">Free AI models for coding. Press "Войти через OpenRouter" (sign in with OpenRouter), then "Открыть программу для кода" (open the coding app): there is no model to pick, and if one stops answering the program switches to another by itself.</span>
+  </p>
+<p class="lead2"><span class="ru">Работает в Windows, macOS и Linux. Бесплатно, код открыт.</span><span class="en">Works on Windows, macOS and Linux. Free and open source.</span></p>
+<div class="dl" id="download">
+    <a class="btn dlbtn" data-os="mac" href="https://github.com/matreya-org/steam-workers/releases/download/v0.2.0/steam-workers-0.2.0-macos-universal.zip"><span class="rec-tag"><span class="ru">для вашей системы</span><span class="en">for your system</span></span><span class="dl-t"><span class="ru">Скачать для macOS</span><span class="en">Download for macOS</span></span><span class="dl-s"><span class="ru">Apple Silicon и Intel</span><span class="en">Apple Silicon and Intel</span></span></a>
+    <a class="btn dlbtn" data-os="win" href="https://github.com/matreya-org/steam-workers/releases/download/v0.2.0/steam-workers-0.2.0-windows-x86_64.zip"><span class="rec-tag"><span class="ru">для вашей системы</span><span class="en">for your system</span></span><span class="dl-t"><span class="ru">Скачать для Windows</span><span class="en">Download for Windows</span></span><span class="dl-s"><span class="ru">x86-64</span><span class="en">x86-64</span></span></a>
+    <a class="btn dlbtn" data-os="linux" href="https://github.com/matreya-org/steam-workers/releases/download/v0.2.0/steam-workers-0.2.0-linux-x86_64.tar.gz"><span class="rec-tag"><span class="ru">для вашей системы</span><span class="en">for your system</span></span><span class="dl-t"><span class="ru">Скачать для Linux</span><span class="en">Download for Linux</span></span><span class="dl-s"><span class="ru">x86-64</span><span class="en">x86-64</span></span></a>
+  </div>
+  <p class="dl-note"><span class="ru">Предварительная версия. Программа без подписи разработчика, поэтому macOS и Windows при первом запуске покажут предупреждение (как нажать, написано в шаге 2). Файлы лежат на GitHub. <a href="https://github.com/matreya-org/steam-workers/releases">Все версии</a></span><span class="en">Preview version. The program is not signed by a developer, so macOS and Windows will show a warning on first launch (how to click through it is in step 2). Files are hosted on GitHub. <a href="https://github.com/matreya-org/steam-workers/releases">All versions</a></span></p>
 </header>
-
 <main>
 
 <section class="plate" id="about" aria-labelledby="h-about">
   <h2 id="h-about"><span class="ru">Что умеет</span><span class="en">What it does</span></h2>
   <div class="cards">
     <article class="card">
-      <h3><span class="ru">Воркеры</span><span class="en">Workers</span></h3>
-      <p class="ru">Воркер — именованный помощник с ролью и папкой публичных материалов. Отвечает бесплатными моделями OpenRouter (<code>:free</code>) и при отказе переключается на запасные. Модель сама помечает, какие утверждения подтверждены вашим текстом, а какие взяты из её памяти; эти пометки могут быть неверны. Ответ можно перепроверить второй моделью.</p>
-      <p class="en">A worker is a named assistant with a role and a folder of public materials. It answers with free OpenRouter models (<code>:free</code>) and falls back to other models on failure. The model itself marks which claims are backed by your text and which come from its memory; those marks can be wrong. A second model can double-check the answer.</p>
+      <h3><span class="ru">Вход одной кнопкой</span><span class="en">One-button sign-in</span></h3>
+      <p class="ru">Кнопка «Войти через OpenRouter» открывает сайт, вы нажимаете «Authorize», и ключ создаётся и сохраняется сам. Лимит расходов $0.5 подставляется заранее, ключ не нужно копировать вручную.</p>
+      <p class="en">The "Войти через OpenRouter" button opens the site, you press "Authorize", and the key is created and saved by itself. The $0.5 spend limit is prefilled; there is nothing to copy by hand.</p>
     </article>
     <article class="card">
-      <h3><span class="ru">MCP-инструменты</span><span class="en">MCP tools</span></h3>
-      <p class="ru">Воркер появляется в OpenCode, Claude Code (с плагином EGM) и Antigravity как инструмент <code>ask_&lt;имя&gt;</code>: агент в IDE может задать ему вопрос по вашим материалам.</p>
-      <p class="en">A worker shows up in OpenCode, Claude Code (with the EGM plugin) and Antigravity as an <code>ask_&lt;name&gt;</code> tool, so the agent in your IDE can ask it about your materials.</p>
+      <h3><span class="ru">Нейросети переключаются сами</span><span class="en">Models switch by themselves</span></h3>
+      <p class="ru">Программа держит у себя на компьютере небольшой роутер. Он берёт только бесплатные модели OpenRouter и, если одна не отвечает, пробует следующую. Выбирать модель не нужно.</p>
+      <p class="en">The program runs a small router on your computer. It uses only free OpenRouter models and tries the next one when a model does not answer. There is no model to pick.</p>
     </article>
     <article class="card">
-      <h3><span class="ru">Запуск агентов</span><span class="en">Agent launcher</span></h3>
-      <p class="ru">Запускает OpenCode и Claude Code на бесплатных моделях OpenRouter или на локальной LM Studio. У агента своя домашняя папка. Это не песочница, см. раздел «Безопасность». OpenCode открывается как десктопное приложение, Claude Code + EGM открывается в Терминале (на macOS). В программе эти кнопки называются «двигатели».</p>
-      <p class="en">Starts OpenCode and Claude Code on free OpenRouter models or on a local LM Studio. The agent gets its own home folder. This is not a sandbox; see the Safety section. OpenCode opens as a desktop app, Claude Code + EGM opens in Terminal (on macOS). In the program these buttons are called "engines".</p>
+      <h3><span class="ru">Программа для кода одной кнопкой</span><span class="en">The coding app in one click</span></h3>
+      <p class="ru">Кнопка «Открыть программу для кода» запускает OpenCode с нужными настройками в отдельной папке: ваши обычные настройки не меняются. Есть галочка, чтобы открывать его сразу при запуске.</p>
+      <p class="en">The "Открыть программу для кода" button starts OpenCode with the right settings in its own folder: your usual settings are untouched. A tick box opens it right when the program starts.</p>
     </article>
     <article class="card">
-      <h3><span class="ru">Окно и страница</span><span class="en">Window and page</span></h3>
-      <p class="ru">По умолчанию открывается простое окно: поле ключа, состояние, выбор двигателя и модели, воркеры, журнал. Стимпанк-страница в браузере (счётчики расхода, лампы, «сейф» для ключа) осталась как режим <code>serve</code>; она слушает только <code>127.0.0.1</code> на случайном порту.</p>
-      <p class="en">By default a simple window opens: key field, status, engine and model choice, workers, log. The steampunk page in the browser (usage gauges, lamps, a "vault" for the key) remains as the <code>serve</code> mode; it listens only on <code>127.0.0.1</code> on a random port.</p>
+      <h3><span class="ru">Для опытных: воркеры и командная строка</span><span class="en">For advanced users: workers and a command line</span></h3>
+      <p class="ru">Именованный помощник с ролью и папкой публичных материалов отвечает бесплатными моделями и подключается к OpenCode, Claude Code и Antigravity как инструмент <code>ask_&lt;имя&gt;</code>. Всё это доступно из командной строки.</p>
+      <p class="en">A named assistant with a role and a folder of public materials answers with free models and plugs into OpenCode, Claude Code and Antigravity as an <code>ask_&lt;name&gt;</code> tool. It is all available from the command line.</p>
     </article>
   </div>
-  <p class="ru" style="margin-top:14px"><b>Коротко о словах.</b> Воркер — помощник, который отвечает на вопросы. Агент — программа вроде OpenCode или Claude Code, которую запускаете вы; агент может обратиться к воркеру. MCP — общий способ, которым такие программы вызывают внешние инструменты. EGM — плагин для Claude Code. Antigravity — IDE (среда разработки).</p>
-  <p class="en" style="margin-top:14px"><b>Words in short.</b> A worker is an assistant that answers questions. An agent is a program like OpenCode or Claude Code that you run; an agent can call a worker. MCP is a common way for such programs to call outside tools. EGM is a plugin for Claude Code. Antigravity is an IDE (development environment).</p>
+  <p class="ru" style="margin-top:14px"><b>Коротко о словах.</b> Ключ — код-пропуск: по нему OpenRouter узнаёт, что запрос от вас. Роутер — маленькая программа на вашем компьютере, которая выбирает нейросеть. OpenCode — программа для кода, где нейросеть помогает писать программы.</p>
+  <p class="en" style="margin-top:14px"><b>Words in short.</b> The key is a pass: OpenRouter uses it to know a request is yours. The router is a small program on your computer that picks the model. OpenCode is a coding app where a model helps you write programs.</p>
 </section>
 
 <section class="plate" id="how" aria-labelledby="h-how">
   <h2 id="h-how"><span class="ru">Как это устроено</span><span class="en">How it works</span></h2>
   <div class="diagram">
-    <!-- широкая схема -->
-    <svg class="wide" viewBox="0 0 960 400" aria-hidden="true" focusable="false">
+    <svg class="wide" viewBox="0 0 960 300" aria-hidden="true" focusable="false">
       <defs>
         <marker id="ah1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="dg-ah"/></marker>
-        <marker id="dh1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="dg-dh"/></marker>
       </defs>
-      <text class="dg-h ru" x="20" y="28">IDE / агент</text><text class="dg-h en" x="20" y="28">IDE / agent</text>
-      <text class="dg-h ru" x="350" y="28">Воркер</text><text class="dg-h en" x="350" y="28">Worker</text>
-      <text class="dg-h ru" x="680" y="28">Цепочка моделей</text><text class="dg-h en" x="680" y="28">Model chain</text>
-
-      <rect class="dg-b" x="20" y="44" width="210" height="58" rx="8"/><text class="dg-t" x="125" y="79" text-anchor="middle">OpenCode</text>
-      <rect class="dg-b" x="20" y="112" width="210" height="58" rx="8"/><text class="dg-t" x="125" y="147" text-anchor="middle">Claude Code + EGM</text>
-      <rect class="dg-b" x="20" y="180" width="210" height="58" rx="8"/><text class="dg-t" x="125" y="215" text-anchor="middle">Antigravity</text>
-      <path class="dg-a" d="M230 73 H250 V209 H230 M250 141 H346" marker-end="url(#ah1)"/>
-      <text class="dg-s" x="300" y="128" text-anchor="middle">MCP</text>
-      <text class="dg-s" x="300" y="166" text-anchor="middle">ask_&lt;<tspan class="ru">имя</tspan><tspan class="en">name</tspan>&gt;</text>
-
-      <rect class="dg-w" x="350" y="44" width="250" height="196" rx="10"/>
-      <text class="dg-t ru" x="475" y="76" text-anchor="middle">Роль и папка</text><text class="dg-t ru" x="475" y="98" text-anchor="middle">публичных материалов</text>
-      <text class="dg-t en" x="475" y="76" text-anchor="middle">Role and a folder of</text><text class="dg-t en" x="475" y="98" text-anchor="middle">public materials</text>
-      <rect class="dg-g" x="364" y="120" width="222" height="104" rx="8"/>
-      <text class="dg-h ru" x="475" y="144" text-anchor="middle">Проверка запроса</text><text class="dg-h en" x="475" y="144" text-anchor="middle">Request check</text>
-      <text class="dg-s ru" x="475" y="170" text-anchor="middle">шаблоны ключей, карт,</text><text class="dg-s ru" x="475" y="190" text-anchor="middle">e-mail, ваш blocklist.txt</text><text class="dg-s ru" x="475" y="210" text-anchor="middle">(по шаблонам, без гарантий)</text>
-      <text class="dg-s en" x="475" y="170" text-anchor="middle">key and card patterns,</text><text class="dg-s en" x="475" y="190" text-anchor="middle">e-mail, your blocklist.txt</text><text class="dg-s en" x="475" y="210" text-anchor="middle">(pattern-based, no guarantee)</text>
-
-      <path class="dg-a" d="M600 141 H676" marker-end="url(#ah1)"/>
-      <text class="dg-s ru" x="638" y="128" text-anchor="middle">запрос</text><text class="dg-s en" x="638" y="128" text-anchor="middle">query</text>
-
-      <rect class="dg-b" x="680" y="44" width="260" height="52" rx="8"/>
-      <text class="dg-t ru" x="810" y="76" text-anchor="middle">Модель 1 (:free)</text><text class="dg-t en" x="810" y="76" text-anchor="middle">Model 1 (:free)</text>
-      <rect class="dg-b" x="680" y="126" width="260" height="52" rx="8"/>
-      <text class="dg-t ru" x="810" y="158" text-anchor="middle">Запасная 2, если отказ</text><text class="dg-t en" x="810" y="158" text-anchor="middle">Fallback 2 if it fails</text>
-      <rect class="dg-b" x="680" y="208" width="260" height="52" rx="8"/>
-      <text class="dg-t ru" x="810" y="240" text-anchor="middle">Запасная 3, если отказ</text><text class="dg-t en" x="810" y="240" text-anchor="middle">Fallback 3 if it fails</text>
-      <path class="dg-a" d="M810 96 V122 M810 178 V204" marker-end="url(#ah1)"/>
-
-      <path class="dg-d" d="M810 262 V296 H125 V246" marker-end="url(#dh1)"/>
-      <text class="dg-s ru" x="470" y="288" text-anchor="middle">Ответ с пометками: «из ваших текстов» / «из памяти модели»</text>
-      <text class="dg-s en" x="470" y="288" text-anchor="middle">Answer with marks: "from your texts" / "from the model's memory"</text>
-
-      <rect class="dg-g" x="20" y="320" width="920" height="68" rx="8"/>
-      <text class="dg-h ru" x="40" y="344">Контроль расхода</text><text class="dg-h en" x="40" y="344">Spend check</text>
-      <text class="dg-s ru" x="40" y="366">Ключ вы создаёте с лимитом расходов не больше $0.5. После каждой задачи программа сверяет расход ключа;</text>
-      <text class="dg-s ru" x="40" y="383">если он вырос, новые задачи не принимаются, пока вы не проверите вручную.</text>
-      <text class="dg-s en" x="40" y="366">You create the key with a spend limit of at most $0.5. After each task the program checks the key's spend;</text>
-      <text class="dg-s en" x="40" y="383">if it has grown, no new tasks are accepted until you check it by hand.</text>
+      <rect class="dg-b" x="20" y="50" width="250" height="110" rx="10"/>
+      <text class="dg-h" x="145" y="82" text-anchor="middle">OpenCode</text>
+      <text class="dg-s ru" x="145" y="112" text-anchor="middle">отдельная папка настроек,</text><text class="dg-s ru" x="145" y="134" text-anchor="middle">только локальный токен</text>
+      <text class="dg-s en" x="145" y="112" text-anchor="middle">its own settings folder,</text><text class="dg-s en" x="145" y="134" text-anchor="middle">local token only</text>
+      <path class="dg-a" d="M270 105 H340" marker-end="url(#ah1)"/>
+      <rect class="dg-w" x="345" y="30" width="270" height="150" rx="10"/>
+      <text class="dg-h ru" x="480" y="62" text-anchor="middle">Роутер на вашем компьютере</text><text class="dg-h en" x="480" y="62" text-anchor="middle">Router on your computer</text>
+      <text class="dg-s ru" x="480" y="94" text-anchor="middle">только бесплатные модели</text><text class="dg-s ru" x="480" y="116" text-anchor="middle">при отказе берёт следующую</text><text class="dg-s ru" x="480" y="138" text-anchor="middle">платные параметры вырезает</text><text class="dg-s ru" x="480" y="160" text-anchor="middle">настоящий ключ хранит у себя</text>
+      <text class="dg-s en" x="480" y="94" text-anchor="middle">free models only</text><text class="dg-s en" x="480" y="116" text-anchor="middle">on failure takes the next one</text><text class="dg-s en" x="480" y="138" text-anchor="middle">strips paid parameters</text><text class="dg-s en" x="480" y="160" text-anchor="middle">keeps the real key to itself</text>
+      <path class="dg-a" d="M615 105 H685" marker-end="url(#ah1)"/>
+      <rect class="dg-b" x="690" y="50" width="250" height="110" rx="10"/>
+      <text class="dg-h" x="815" y="82" text-anchor="middle">OpenRouter</text>
+      <text class="dg-s ru" x="815" y="112" text-anchor="middle">бесплатные модели :free</text><text class="dg-s ru" x="815" y="134" text-anchor="middle">модель 1, 2, 3…</text>
+      <text class="dg-s en" x="815" y="112" text-anchor="middle">free models (:free)</text><text class="dg-s en" x="815" y="134" text-anchor="middle">model 1, 2, 3…</text>
+      <rect class="dg-g" x="20" y="205" width="920" height="75" rx="8"/>
+      <text class="dg-h ru" x="40" y="232">Контроль расхода</text><text class="dg-h en" x="40" y="232">Spend check</text>
+      <text class="dg-s ru" x="40" y="256">Ключ создаётся с лимитом не больше $0.5. После сессии программа сверяет расход: если он вырос, всё останавливается до ручного разбора.</text>
+      <text class="dg-s en" x="40" y="256">The key is created with a limit of at most $0.5. After a session the program checks the spend: if it grew, everything stops until you look at it.</text>
     </svg>
-
-    <!-- узкая схема -->
-    <svg class="tall" viewBox="0 0 360 840" aria-hidden="true" focusable="false">
+    <svg class="tall" viewBox="0 0 360 620" aria-hidden="true" focusable="false">
       <defs>
         <marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="dg-ah"/></marker>
-        <marker id="dh2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="dg-dh"/></marker>
       </defs>
-      <rect class="dg-b" x="14" y="10" width="316" height="112" rx="10"/>
-      <text class="dg-h ru" x="172" y="34" text-anchor="middle">IDE / агент</text><text class="dg-h en" x="172" y="34" text-anchor="middle">IDE / agent</text>
-      <text class="dg-t" x="172" y="62" text-anchor="middle">OpenCode</text>
-      <text class="dg-t" x="172" y="86" text-anchor="middle">Claude Code + EGM</text>
-      <text class="dg-t" x="172" y="110" text-anchor="middle">Antigravity</text>
-      <path class="dg-a" d="M172 122 V170" marker-end="url(#ah2)"/>
-      <text class="dg-s" x="186" y="152">MCP · ask_&lt;<tspan class="ru">имя</tspan><tspan class="en">name</tspan>&gt;</text>
-
-      <rect class="dg-w" x="14" y="176" width="316" height="226" rx="10"/>
-      <text class="dg-h ru" x="172" y="202" text-anchor="middle">Воркер</text><text class="dg-h en" x="172" y="202" text-anchor="middle">Worker</text>
-      <text class="dg-t ru" x="172" y="228" text-anchor="middle">Роль и папка</text><text class="dg-t ru" x="172" y="250" text-anchor="middle">публичных материалов</text>
-      <text class="dg-t en" x="172" y="228" text-anchor="middle">Role and a folder of</text><text class="dg-t en" x="172" y="250" text-anchor="middle">public materials</text>
-      <rect class="dg-g" x="26" y="266" width="292" height="124" rx="8"/>
-      <text class="dg-h ru" x="172" y="290" text-anchor="middle">Проверка запроса</text><text class="dg-h en" x="172" y="290" text-anchor="middle">Request check</text>
-      <text class="dg-s ru" x="172" y="314" text-anchor="middle">шаблоны ключей, карт,</text><text class="dg-s ru" x="172" y="334" text-anchor="middle">e-mail, ваш blocklist.txt</text><text class="dg-s ru" x="172" y="354" text-anchor="middle">по шаблонам,</text><text class="dg-s ru" x="172" y="374" text-anchor="middle">без гарантий</text>
-      <text class="dg-s en" x="172" y="314" text-anchor="middle">key and card patterns,</text><text class="dg-s en" x="172" y="334" text-anchor="middle">e-mail, your blocklist.txt</text><text class="dg-s en" x="172" y="354" text-anchor="middle">pattern-based,</text><text class="dg-s en" x="172" y="374" text-anchor="middle">no guarantee</text>
-
-      <path class="dg-a" d="M172 402 V446" marker-end="url(#ah2)"/>
-      <text class="dg-s ru" x="186" y="430">запрос</text><text class="dg-s en" x="186" y="430">query</text>
-
-      <rect class="dg-b" x="14" y="452" width="316" height="52" rx="8"/>
-      <text class="dg-t ru" x="172" y="484" text-anchor="middle">Модель 1 (:free)</text><text class="dg-t en" x="172" y="484" text-anchor="middle">Model 1 (:free)</text>
-      <rect class="dg-b" x="14" y="534" width="316" height="52" rx="8"/>
-      <text class="dg-t ru" x="172" y="566" text-anchor="middle">Запасная 2, если отказ</text><text class="dg-t en" x="172" y="566" text-anchor="middle">Fallback 2 if it fails</text>
-      <rect class="dg-b" x="14" y="616" width="316" height="52" rx="8"/>
-      <text class="dg-t ru" x="172" y="648" text-anchor="middle">Запасная 3, если отказ</text><text class="dg-t en" x="172" y="648" text-anchor="middle">Fallback 3 if it fails</text>
-      <path class="dg-a" d="M172 504 V530 M172 586 V612" marker-end="url(#ah2)"/>
-
-      <path class="dg-d" d="M338 650 H352 V66 H332" marker-end="url(#dh2)"/>
-      <text class="dg-s ru" x="172" y="696" text-anchor="middle">↑ Ответ идёт обратно с пометками:</text><text class="dg-s ru" x="172" y="716" text-anchor="middle">«из ваших текстов» / «из памяти модели»</text>
-      <text class="dg-s en" x="172" y="696" text-anchor="middle">↑ The answer returns with marks:</text><text class="dg-s en" x="172" y="716" text-anchor="middle">"from your texts" / "from the model's memory"</text>
-      <rect class="dg-g" x="14" y="732" width="316" height="100" rx="8"/>
-      <text class="dg-s ru" x="172" y="756" text-anchor="middle">Ключ с лимитом ≤ $0.5. После задачи</text><text class="dg-s ru" x="172" y="776" text-anchor="middle">программа сверяет расход: если он</text><text class="dg-s ru" x="172" y="796" text-anchor="middle">вырос, новые задачи не принимаются,</text><text class="dg-s ru" x="172" y="816" text-anchor="middle">пока вы не проверите вручную.</text>
-      <text class="dg-s en" x="172" y="756" text-anchor="middle">Key limit ≤ $0.5. After each task</text><text class="dg-s en" x="172" y="776" text-anchor="middle">the program checks the spend: if it</text><text class="dg-s en" x="172" y="796" text-anchor="middle">grew, no new tasks are accepted</text><text class="dg-s en" x="172" y="816" text-anchor="middle">until you check it by hand.</text>
+      <rect class="dg-b" x="14" y="10" width="332" height="96" rx="10"/>
+      <text class="dg-h" x="180" y="40" text-anchor="middle">OpenCode</text>
+      <text class="dg-s ru" x="180" y="66" text-anchor="middle">своя папка настроек</text><text class="dg-s ru" x="180" y="88" text-anchor="middle">только локальный токен</text>
+      <text class="dg-s en" x="180" y="66" text-anchor="middle">its own settings folder</text><text class="dg-s en" x="180" y="88" text-anchor="middle">local token only</text>
+      <path class="dg-a" d="M180 106 V146" marker-end="url(#ah2)"/>
+      <rect class="dg-w" x="14" y="150" width="332" height="150" rx="10"/>
+      <text class="dg-h ru" x="180" y="180" text-anchor="middle">Роутер у вас</text><text class="dg-h en" x="180" y="180" text-anchor="middle">Your router</text>
+      <text class="dg-s ru" x="180" y="208" text-anchor="middle">только бесплатные модели</text><text class="dg-s ru" x="180" y="230" text-anchor="middle">при отказе берёт следующую</text><text class="dg-s ru" x="180" y="252" text-anchor="middle">платные параметры вырезает</text><text class="dg-s ru" x="180" y="274" text-anchor="middle">настоящий ключ хранит у себя</text>
+      <text class="dg-s en" x="180" y="208" text-anchor="middle">free models only</text><text class="dg-s en" x="180" y="230" text-anchor="middle">on failure takes the next</text><text class="dg-s en" x="180" y="252" text-anchor="middle">strips paid parameters</text><text class="dg-s en" x="180" y="274" text-anchor="middle">keeps the real key itself</text>
+      <path class="dg-a" d="M180 300 V340" marker-end="url(#ah2)"/>
+      <rect class="dg-b" x="14" y="344" width="332" height="80" rx="10"/>
+      <text class="dg-h" x="180" y="376" text-anchor="middle">OpenRouter</text>
+      <text class="dg-s ru" x="180" y="402" text-anchor="middle">бесплатные модели 1, 2, 3…</text><text class="dg-s en" x="180" y="402" text-anchor="middle">free models 1, 2, 3…</text>
+      <rect class="dg-g" x="14" y="450" width="332" height="150" rx="8"/>
+      <text class="dg-h ru" x="180" y="480" text-anchor="middle">Контроль расхода</text><text class="dg-h en" x="180" y="480" text-anchor="middle">Spend check</text>
+      <text class="dg-s ru" x="180" y="508" text-anchor="middle">Ключ с лимитом ≤ $0.5.</text><text class="dg-s ru" x="180" y="530" text-anchor="middle">После сессии сверяется расход:</text><text class="dg-s ru" x="180" y="552" text-anchor="middle">вырос, значит всё стоп</text><text class="dg-s ru" x="180" y="574" text-anchor="middle">до ручного разбора.</text>
+      <text class="dg-s en" x="180" y="508" text-anchor="middle">Key limit ≤ $0.5.</text><text class="dg-s en" x="180" y="530" text-anchor="middle">After a session the spend is</text><text class="dg-s en" x="180" y="552" text-anchor="middle">checked: if it grew, everything</text><text class="dg-s en" x="180" y="574" text-anchor="middle">stops until you look.</text>
     </svg>
   </div>
-
   <h3><span class="ru">То же словами</span><span class="en">The same in words</span></h3>
   <ol class="explain">
-    <li class="ru">Агент в IDE (OpenCode, Claude Code или Antigravity) вызывает MCP-инструмент <code>ask_&lt;имя&gt;</code> и передаёт вопрос.</li>
-    <li class="ru">Воркер проверяет вопрос: ищет шаблоны ключей, номеров карт, e-mail и слова из вашего файла <code>blocklist.txt</code>. Проверка работает по шаблонам и ничего не гарантирует.</li>
-    <li class="ru">Воркер задаёт вопрос бесплатной модели OpenRouter вместе с вашими публичными материалами. Если модель отказала, берётся запасная.</li>
-    <li class="ru">Ответ возвращается в IDE с пометками: что, по словам модели, взято из вашего текста, а что из её памяти. Пометки ставит сама модель, и они могут быть неверны. Для важного ответ можно перепроверить второй моделью.</li>
-    <li class="ru">После каждой задачи программа сверяет расход ключа. Если он вырос, воркеры перестают отвечать, а агенты на OpenRouter не запускаются, пока вы не разберётесь вручную (файл <code>state.json</code>).</li>
-    <li class="en">The agent in your IDE (OpenCode, Claude Code or Antigravity) calls the MCP tool <code>ask_&lt;name&gt;</code> and passes a question.</li>
-    <li class="en">The worker checks the question: it looks for key patterns, card numbers, e-mail and words from your <code>blocklist.txt</code> file. The check is pattern-based and guarantees nothing.</li>
-    <li class="en">The worker asks a free OpenRouter model, together with your public materials. If a model fails, the next one in the chain is used.</li>
-    <li class="en">The answer returns to the IDE with marks: what the model says comes from your text and what from its memory. The model itself sets the marks, and they can be wrong. For anything important you can have a second model double-check it.</li>
-    <li class="en">After each task the program checks the key's spend. If it has grown, workers stop answering and OpenRouter agents will not start until you sort it out by hand (the <code>state.json</code> file).</li>
+    <li class="ru">Вы входите через OpenRouter, и ключ сохраняется в системном хранилище вашего компьютера (Связка ключей macOS, Диспетчер учётных данных Windows, Secret Service в Linux).</li>
+    <li class="ru">При запуске программа поднимает роутер на адресе <code>127.0.0.1</code> и выдаёт OpenCode одноразовый локальный токен. Настоящий ключ OpenCode не получает.</li>
+    <li class="ru">OpenCode общается с роутером как с обычным сервисом нейросетей. Роутер сам выбирает бесплатную модель и при ошибке или молчании переключается на следующую.</li>
+    <li class="ru">Когда вы закрываете OpenCode, программа ждёт около минуты (счётчик расхода обновляется с задержкой) и сверяет расход ключа. Любой рост ставит остановку до ручного разбора.</li>
+    <li class="en">You sign in with OpenRouter and the key is stored in your computer's system store (macOS Keychain, Windows Credential Manager, Secret Service on Linux).</li>
+    <li class="en">On start the program raises a router on <code>127.0.0.1</code> and hands OpenCode a one-off local token. OpenCode never receives the real key.</li>
+    <li class="en">OpenCode talks to the router as it would to any AI service. The router picks a free model and switches to the next one on an error or silence.</li>
+    <li class="en">When you close OpenCode the program waits about a minute (the spend counter updates with a delay) and checks the key's spend. Any growth stops everything until you look at it.</li>
   </ol>
 </section>
 
@@ -380,38 +215,34 @@ footer .links{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;margin
   <div class="two">
     <div>
       <div class="warn"><b class="ru">Бесплатные провайдеры могут записывать запросы.</b><b class="en">Free providers may log your prompts.</b>
-        <span class="ru"> В воркеры и в агентов на OpenRouter отправляйте только публичное. Проверка запроса в воркере работает по шаблонам и не даёт гарантий.</span>
-        <span class="en"> Send only public data to workers and to agents running on OpenRouter. The request check in the worker is pattern-based and gives no guarantees.</span></div>
-      <div class="warn"><b class="ru">Изоляция агента — это не песочница.</b><b class="en">Agent isolation is not a sandbox.</b>
-        <span class="ru"> Агент получает свою домашнюю папку и свои конфигурации, личные правила и файлы пользователя ему не подсовываются. Но по абсолютным путям он может читать то, что доступно вашему пользователю. Разрешения давайте осознанно.</span>
-        <span class="en"> The agent gets its own home folder and configs, and your personal rules and files are not handed to it. But by absolute path it can still read whatever your user account can read. Grant permissions deliberately.</span></div>
-      <div class="warn"><b class="ru">Агент видит ключ в своём окружении.</b><b class="en">The agent sees the key in its environment.</b>
-        <span class="ru"> Поэтому программа запускает агентов через OpenRouter, только если у ключа лимит расходов не больше $0.5.</span>
-        <span class="en"> That is why the program starts OpenRouter agents only when the key has a spend limit of at most $0.5.</span></div>
+        <span class="ru"> Всё, что вы пишете нейросети, уходит бесплатным сервисам. Не отправляйте пароли, личные данные и чужие секреты.</span>
+        <span class="en"> Everything you type to the model goes to free services. Do not send passwords, personal data or other people's secrets.</span></div>
+      <div class="warn"><b class="ru">Изоляция — это не песочница.</b><b class="en">Isolation is not a sandbox.</b>
+        <span class="ru"> OpenCode получает свою домашнюю папку и свои настройки, ваши личные файлы и правила ему не подсовываются. Но по абсолютным путям он читает то, что доступно вашему пользователю. Разрешения давайте осознанно.</span>
+        <span class="en"> OpenCode gets its own home folder and settings, and your personal files and rules are not handed to it. But by absolute path it can read whatever your user account can. Grant permissions deliberately.</span></div>
+      <div class="warn"><b class="ru">Лимит ключа $0.5 обязателен.</b><b class="en">The $0.5 key limit is mandatory.</b>
+        <span class="ru"> Программа для кода работает от вашего пользователя и могла бы прочитать ключ из хранилища. Поэтому без лимита не больше $0.5 запуск отклоняется.</span>
+        <span class="en"> The coding app runs as your user and could read the key from the store. That is why a launch without a limit of at most $0.5 is refused.</span></div>
     </div>
     <div>
       <h3><span class="ru">Чем это не является</span><span class="en">What it is not</span></h3>
       <ul>
-        <li class="ru">Воркер не ищет в сети и не пишет код. Свежих фактов он не знает.</li>
-        <li class="ru">Ответы воркера — недоверенный текст. В экспериментах автора воркер уверенно путал детали цепочек фактов, например номера документов (RFC). Проверяйте по первоисточнику.</li>
-        <li class="ru">Подходит для вопросов по приложенным текстам и для критики черновика. Не заменяет поиск.</li>
-        <li class="en">The worker does not search the web and does not write code. It does not know fresh facts.</li>
-        <li class="en">Worker answers are untrusted text. In the author's experiments a worker confidently mixed up details in chains of facts, for example document numbers (RFC). Check against the primary source.</li>
-        <li class="en">Suited to questions about the texts you attach and to critiquing a draft. Not a replacement for web search.</li>
+        <li class="ru">Не гарантия качества: бесплатные модели слабее платных и иногда ошибаются.</li>
+        <li class="ru">Не замена вашей голове: код и факты от нейросети проверяйте.</li>
+        <li class="en">Not a quality guarantee: free models are weaker than paid ones and sometimes wrong.</li>
+        <li class="en">Not a substitute for your own judgement: check the code and facts a model gives you.</li>
       </ul>
-      <p class="ru">Проект не связан с OpenRouter, OpenCode, Anthropic, Google и LM Studio. Названия принадлежат их владельцам.</p>
-      <p class="en">The project is not affiliated with OpenRouter, OpenCode, Anthropic, Google or LM Studio. The names belong to their owners.</p>
+      <p class="ru">Проект не связан с OpenRouter, OpenCode, Anthropic и Google. Названия принадлежат их владельцам.</p>
+      <p class="en">The project is not affiliated with OpenRouter, OpenCode, Anthropic or Google. The names belong to their owners.</p>
     </div>
   </div>
 
   <h3><span class="ru">Что проверено</span><span class="en">What has been verified</span></h3>
   <ul>
-    <li class="ru">Вручную проверено только простое окно на macOS: автор видел его и нажимал кнопки.</li>
-    <li class="ru">Сборки для Windows, macOS (Apple Silicon) и Linux собираются на GitHub, и собранный файл проходит автоматическую проверку (её запускает GitHub при каждой сборке; свежие результаты на <a href="https://github.com/matreya-org/steam-workers/actions">странице Actions</a>). На Windows и Linux она показывает лишь, что программа запускается без падения; окно там человек не просматривал.</li>
-    <li class="ru">Не проверялись: ввод настоящего ключа в окне, запуск двигателей кликами в окне, живой запуск с настоящим ключом и агентом, ни в готовых программах, ни при запуске из исходников.</li>
-    <li class="en">Only the simple window on macOS was checked by hand: the author saw it and clicked its buttons.</li>
-    <li class="en">The builds for Windows, macOS (Apple Silicon) and Linux are made on GitHub, and the built file passes an automated check (GitHub runs it on every build; fresh results are on the <a href="https://github.com/matreya-org/steam-workers/actions">Actions page</a>). On Windows and Linux it only shows that the program starts without crashing; nobody looked at the window there.</li>
-    <li class="en">Not tested: entering a real key in the window, launching engines by clicking in the window, a live run with a real key and an agent, neither in the ready-made programs nor when running from source.</li>
+    <li class="ru">На macOS автор прошёл весь путь вживую: вход через OpenRouter, запуск OpenCode кнопкой, ответ нейросети через роутер на бесплатной модели; расход ключа остался нулевым.</li>
+    <li class="ru">Сборки для Windows и Linux собираются на GitHub и проходят автоматическую проверку: запуск программы, подключение инструмента по MCP и то, что окно открывается и не падает. Живых запусков с настоящим входом на Windows и Linux не было.</li>
+    <li class="en">On macOS the author went through the whole path live: sign-in with OpenRouter, starting OpenCode by button, a model answering through the router on a free model; the key's spend stayed zero.</li>
+    <li class="en">The Windows and Linux builds are made on GitHub and pass an automated check: the program starts, the MCP tool connects, and the window opens and stays up. There have been no live runs with a real sign-in on Windows or Linux.</li>
   </ul>
   <p class="ru">Если что-то сломалось у вас, напишите в <a href="https://github.com/matreya-org/steam-workers/issues">Issues</a>.</p>
   <p class="en">If something breaks for you, please open an <a href="https://github.com/matreya-org/steam-workers/issues">issue</a>.</p>
@@ -423,87 +254,73 @@ footer .links{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;margin
   <ol class="steps">
     <li>
       <h3><span class="ru">Скачайте</span><span class="en">Download</span></h3>
-      <p class="ru">Нажмите кнопку для своей системы вверху страницы и распакуйте архив.</p>
-      <p class="en">Press the button for your system at the top of the page and unpack the archive.</p>
+      <p class="ru">Нажмите кнопку для своей системы вверху страницы и распакуйте архив. Вам также понадобится установленная программа <a href="https://opencode.ai">OpenCode Desktop</a>.</p>
+      <p class="en">Press the button for your system at the top of the page and unpack the archive. You also need <a href="https://opencode.ai">OpenCode Desktop</a> installed.</p>
     </li>
     <li>
       <h3><span class="ru">Откройте</span><span class="en">Open</span></h3>
       <p class="ru">Программа без подписи разработчика (для небольших проектов это обычное дело), поэтому система предупредит при первом запуске. Выберите «Всё равно открыть» или «Выполнить в любом случае»:</p>
       <p class="en">The program is not signed by a developer (common for small projects), so your system will warn you on first launch. Choose "Open Anyway" or "Run anyway":</p>
       <ul>
-        <li class="ru"><b>macOS:</b> положите <code>Steam Workers.app</code> в «Программы» (не запускайте из «Загрузок»: путь попадает в настройки IDE) и откройте двойным щелчком; после предупреждения: «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть».</li>
-        <li class="ru"><b>Windows:</b> запустите <code>Steam Workers\Steam Workers.exe</code> (соседнюю папку <code>steam-workers</code> не удаляйте: она нужна IDE); при предупреждении: «Подробнее» → «Выполнить в любом случае».</li>
-        <li class="ru"><b>Linux:</b> запустите <code>./steam-workers/steam-workers</code> на рабочем столе (нужен графический сеанс, не SSH).</li>
-        <li class="en"><b>macOS:</b> put <code>Steam Workers.app</code> in Applications (do not run it from Downloads: the path ends up in the IDE settings) and open it with a double-click; after the warning: System Settings → Privacy &amp; Security → "Open Anyway".</li>
-        <li class="en"><b>Windows:</b> run <code>Steam Workers\Steam Workers.exe</code> (do not delete the neighbouring <code>steam-workers</code> folder: the IDE needs it); on the warning: "More info" → "Run anyway".</li>
-        <li class="en"><b>Linux:</b> run <code>./steam-workers/steam-workers</code> on a desktop (a graphical session is required, not SSH).</li>
+        <li class="ru"><b>macOS:</b> положите <code>Steam Workers.app</code> в «Программы» (не запускайте из «Загрузок»: путь попадает в настройки) и откройте двойным щелчком; после предупреждения: «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть».</li>
+        <li class="ru"><b>Windows:</b> запустите <code>Steam Workers.exe</code> из распакованной папки (файл <code>steam-workers.exe</code> рядом не удаляйте); при предупреждении: «Подробнее» → «Выполнить в любом случае».</li>
+        <li class="ru"><b>Linux:</b> запустите <code>./steam-workers/steam-workers-gui</code> на рабочем столе (нужен графический сеанс, не SSH).</li>
+        <li class="en"><b>macOS:</b> put <code>Steam Workers.app</code> in Applications (do not run it from Downloads: the path ends up in the settings) and open it with a double-click; after the warning: System Settings → Privacy &amp; Security → "Open Anyway".</li>
+        <li class="en"><b>Windows:</b> run <code>Steam Workers.exe</code> from the unpacked folder (do not delete the <code>steam-workers.exe</code> next to it); on the warning: "More info" → "Run anyway".</li>
+        <li class="en"><b>Linux:</b> run <code>./steam-workers/steam-workers-gui</code> on a desktop (a graphical session is required, not SSH).</li>
       </ul>
     </li>
     <li>
-      <h3><span class="ru">Вставьте ключ OpenRouter</span><span class="en">Paste your OpenRouter key</span></h3>
-      <p class="ru">Создайте ключ на <a href="https://openrouter.ai/settings/keys">openrouter.ai/settings/keys</a> <b>с лимитом расходов не больше $0.5</b>, вставьте его в поле «Ключ OpenRouter» и нажмите «Сохранить ключ». Ввод настоящего ключа в окне пока не проверялся, поэтому лимит обязателен. Если вместо окна открылась веб-страница, вставьте ключ в «сейф» на ней.</p>
-      <p class="en">Create a key at <a href="https://openrouter.ai/settings/keys">openrouter.ai/settings/keys</a> <b>with a spend limit of at most $0.5</b>, paste it into the "Ключ OpenRouter" ("OpenRouter key") field and press "Сохранить ключ" ("Save key"). Entering a real key in the window has not been tested yet, so the limit is mandatory. If a web page opened instead of the window, paste the key into the "vault" on it.</p>
+      <h3><span class="ru">Войдите через OpenRouter</span><span class="en">Sign in with OpenRouter</span></h3>
+      <p class="ru">Нажмите «Войти через OpenRouter». Откроется сайт OpenRouter (на английском): войдите или зарегистрируйтесь (можно через Google) и нажмите «Authorize». Лимит трат 0.5 уже подставлен, не меняйте его. Банковская карта не нужна. Если браузер показал пустую страницу, скопируйте ссылку из окна программы и откройте её в другом браузере.</p>
+      <p class="en">Press "Войти через OpenRouter". The OpenRouter site opens: sign in or register (Google works) and press "Authorize". The spend limit 0.5 is prefilled, do not change it. No bank card is needed. If the browser shows a blank page, copy the link from the program window and open it in another browser.</p>
+    </li>
+    <li>
+      <h3><span class="ru">Откройте программу для кода</span><span class="en">Open the coding app</span></h3>
+      <p class="ru">В разделе «Программа для кода» нажмите «Открыть программу для кода» и согласитесь с предупреждением о приватности. Откроется OpenCode: пишите ему как обычно, нейросеть уже выбрана и переключается сама.</p>
+      <p class="en">In the "Программа для кода" ("Coding app") section press "Открыть программу для кода" and accept the privacy notice. OpenCode opens: write to it as usual, the model is already chosen and switches by itself.</p>
     </li>
   </ol>
-  <p class="ru"><b>Что дальше.</b> Создайте первого воркера кнопкой «Создать…» в блоке «Воркеры» и подключите его к OpenCode, Claude Code или Antigravity (нужен один из них). Подробности в блоке «Для опытных» ниже.</p>
-  <p class="en"><b>What next.</b> Create your first worker with the "Создать…" ("Create…") button in the "Воркеры" ("Workers") block and connect it to OpenCode, Claude Code or Antigravity (one of them is needed). Details are in the "For advanced users" block below.</p>
 
   <details class="adv" id="adv">
     <summary><span class="ru">Для опытных</span><span class="en">For advanced users</span></summary>
     <div>
     <div class="adv-item">
-      <h3><span class="ru">Что понадобится дальше</span><span class="en">What else you may need</span></h3>
-      <p class="ru">Аккаунт на OpenRouter (для ключа). Для агентов: <a href="https://opencode.ai">OpenCode</a> и/или <a href="https://claude.com/claude-code">Claude Code</a> (с плагином EGM), либо IDE Antigravity; хватит одного. <a href="https://lmstudio.ai">LM Studio</a> нужна только для локального режима. Команда <code>ask</code> из терминала работает и без агента.</p>
-      <p class="en">An OpenRouter account (for the key). For agents: <a href="https://opencode.ai">OpenCode</a> and/or <a href="https://claude.com/claude-code">Claude Code</a> (with the EGM plugin), or the Antigravity IDE; one is enough. <a href="https://lmstudio.ai">LM Studio</a> is only needed for the local mode. The <code>ask</code> command from a terminal works without an agent too.</p>
-      <p class="ru">Лимит ключа задаётся в поле расходов при создании ключа; это страховка, если ключ утечёт или агент потратит лишнее. По совету автора, класть деньги на счёт не нужно; у бесплатных моделей свои суточные лимиты запросов.</p>
-      <p class="en">Set the key's limit in the spend field when creating the key; it is insurance in case the key leaks or an agent overspends. The author advises not to put money on the account; free models have their own daily request limits.</p>
+      <h3><span class="ru">Командная строка</span><span class="en">Command line</span></h3>
+      <div class="code" tabindex="0" role="region" aria-label="commands"><pre>steam-workers launch opencode
+steam-workers launch claude
+steam-workers status
+steam-workers chain
+steam-workers key-set
+steam-workers ask "question" [--worker NAME] [--cross]
+steam-workers worker create NAME --role reader|critic|compare --target opencode --target claude
+steam-workers worker list | delete NAME | repair
+steam-workers mcp NAME</pre></div>
+      <p class="ru"><code>launch claude</code> запускает Claude Code в терминале через тот же роутер. <code>status</code> показывает ключ, лимит, расход и состояние защиты, <code>chain</code> показывает текущую цепочку бесплатных моделей.</p>
+      <p class="en"><code>launch claude</code> starts Claude Code in the terminal through the same router. <code>status</code> shows the key, limit, spend and protection state, <code>chain</code> shows the current chain of free models.</p>
     </div>
     <div class="adv-item">
-      <h3><span class="ru">Где лежит ключ</span><span class="en">Where the key is kept</span></h3>
-      <p class="ru">Ключ хранится в системном хранилище (Связка ключей macOS, Диспетчер учётных данных Windows, Secret Service в Linux). В готовой программе пакет <code>keyring</code> уже внутри. Если системное хранилище недоступно, ключ окажется в файле <code>~/.steam-workers/key</code> с правами владельца, и окно об этом сообщит. Это слабее: файл может прочитать любая программа, запущенная от вашего пользователя. Если вместо окна открылась веб-страница, ключ вводится в «сейфе» на ней, а названия кнопок будут другими.</p>
-      <p class="en">The key is kept in the system store (macOS Keychain, Windows Credential Manager, Secret Service on Linux). The ready-made program already contains the <code>keyring</code> package. If the system store is unavailable, the key ends up in the file <code>~/.steam-workers/key</code> with owner-only permissions, and the window tells you so. That is weaker: any program running as your user can read the file. If a web page opened instead of the window, the key goes into the "vault" on that page, and the button names will differ.</p>
+      <h3><span class="ru">Воркеры</span><span class="en">Workers</span></h3>
+      <p class="ru">Воркер — именованный помощник с ролью и папкой публичных материалов (<code>~/.steam-workers/public_materials/имя/</code>, файлы .txt и .md). <code>worker create</code> создаёт его и подключает к OpenCode, Claude Code (с плагином EGM) или Antigravity как инструмент <code>ask_&lt;имя&gt;</code>. Воркер отвечает бесплатными моделями, помечает, какие утверждения подтверждены вашим текстом, и не ищет в сети. Файл <code>blocklist.txt</code> в папке данных необязателен: слова из него воркер не пропустит в вопрос.</p>
+      <p class="en">A worker is a named assistant with a role and a folder of public materials (<code>~/.steam-workers/public_materials/NAME/</code>, .txt and .md files). <code>worker create</code> creates it and connects it to OpenCode, Claude Code (with the EGM plugin) or Antigravity as an <code>ask_&lt;name&gt;</code> tool. A worker answers with free models, marks which claims are backed by your text, and does not search the web. The optional <code>blocklist.txt</code> in the data folder lists words the worker will refuse in a question.</p>
     </div>
     <div class="adv-item">
-      <h3><span class="ru">Windows: две папки</span><span class="en">Windows: two folders</span></h3>
-      <p class="ru">В архиве рядом лежат оконная папка <code>Steam Workers</code> и консольная папка <code>steam-workers</code> (с дефисом). Консольная нужна IDE для подключения воркеров по MCP: не удаляйте её и не отделяйте. macOS: не запускайте приложение из «Загрузок», путь попадает в настройки IDE. Сборки для Intel Mac нет.</p>
-      <p class="en">The archive contains the window folder <code>Steam Workers</code> and, next to it, the console folder <code>steam-workers</code> (with a hyphen). The IDE needs the console one to connect workers over MCP: do not delete or separate it. On macOS, do not run the app from Downloads: the path ends up in the IDE settings. There is no build for Intel Mac.</p>
-    </div>
-    <div class="adv-item">
-      <h3><span class="ru">Создайте воркера и подключите его к IDE</span><span class="en">Create a worker and connect it to your IDE</span></h3>
-      <p class="ru">Воркеров из коробки нет: первого создаёте вы. В блоке «Воркеры» нажмите «Создать…», введите имя (латиница строчными, цифры, дефис, например <code>docs-reader</code>), выберите роль (например «Читатель: отвечает только по материалам») и отметьте, куда подключить: OpenCode, Claude Code + EGM или Antigravity. Кнопкой «Папка материалов» откройте папку воркера и положите туда свои публичные тексты (файлы <code>.md</code> и <code>.txt</code>). В выбранной IDE появится инструмент <code>ask_docs_reader</code>; если не появился, нажмите «Подключить заново…». Вопрос воркеру можно задать кнопкой «Спросить…».</p>
-      <p class="en">There are no ready-made workers: you create the first one. In the "Воркеры" ("Workers") block press "Создать…" ("Create…"), enter a name (Latin lowercase letters, digits, hyphen, for example <code>docs-reader</code>), pick a role (for example "Читатель: отвечает только по материалам", "Reader: answers only from the materials") and tick where to connect it: OpenCode, Claude Code + EGM or Antigravity. Use "Папка материалов" ("Materials folder") to open the worker's folder and put your public texts there (<code>.md</code> and <code>.txt</code> files). The tool <code>ask_docs_reader</code> appears in the chosen IDE; if it does not, press "Подключить заново…" ("Reconnect…"). You can ask the worker a question with "Спросить…" ("Ask…").</p>
-      <p class="ru">Файл <code>blocklist.txt</code> в папке данных (<code>~/.steam-workers/</code>) необязателен: по одному слову в строке, эти слова воркер не пропустит в вопрос; строки с <code>#</code> игнорируются.</p>
-      <p class="en">The <code>blocklist.txt</code> file in the data folder (<code>~/.steam-workers/</code>) is optional: one word per line, the worker will refuse a question that contains them; lines starting with <code>#</code> are ignored.</p>
-    </div>
-    <div class="adv-item">
-      <h3><span class="ru">Запустите агента (по желанию)</span><span class="en">Start an agent (optional)</span></h3>
-      <p class="ru">В блоке «Запуск» нажмите «Загрузить список моделей», выберите двигатель и модель, отметьте, что понимаете: через OpenRouter запросы уходят бесплатным провайдерам, только публичное, и нажмите «Запустить». OpenCode откроется как десктопное приложение со своей изолированной средой и воркерами; если OpenCode уже запущен, программа откажет и попросит закрыть его полностью. Claude Code + EGM откроется в окне Терминала (приложение macOS). Режимы LM Studio работают с локальным сервером LM Studio: запустите его и загрузите модель заранее. Для агентов через OpenRouter у ключа должен быть лимит расходов не больше $0.5.</p>
-      <p class="en">In the "Запуск" ("Launch") block press "Загрузить список моделей" ("Load model list"), pick an engine and a model, tick that you understand that requests go to free providers through OpenRouter and only public data is allowed, and press "Запустить" ("Launch"). OpenCode opens as a desktop app with its own isolated environment and the workers; if OpenCode is already running, the program refuses and asks you to close it completely. Claude Code + EGM opens in Terminal (on macOS). The LM Studio modes work with the local LM Studio server: start it and load a model beforehand. For agents through OpenRouter the key must have a spend limit of at most $0.5.</p>
+      <h3><span class="ru">Где лежит ключ и данные</span><span class="en">Where the key and data are kept</span></h3>
+      <p class="ru">Ключ хранится в системном хранилище. Если оно недоступно, ключ окажется в файле <code>~/.steam-workers/key</code> с правами владельца, это слабее. Остальные данные (состояние, журнал, воркеры, отчёты) лежат в <code>~/.steam-workers/</code>; путь меняет переменная <code>STEAMWORKERS_HOME</code>.</p>
+      <p class="en">The key is kept in the system store. If it is unavailable, the key ends up in <code>~/.steam-workers/key</code> with owner-only permissions, which is weaker. Other data (state, log, workers, reports) lives in <code>~/.steam-workers/</code>; set <code>STEAMWORKERS_HOME</code> to change the path.</p>
     </div>
     <div class="adv-item">
       <h3><span class="ru">Проверка скачанного</span><span class="en">Checking the download</span></h3>
-      <p class="ru">Рядом с архивами в выпуске лежит файл <a href="https://github.com/matreya-org/steam-workers/releases/download/v0.1.1/SHA256SUMS">SHA256SUMS</a>: посчитайте сумму своего файла (<code>shasum -a 256 файл</code> на macOS, <code>sha256sum файл</code> на Linux, <code>Get-FileHash файл</code> в Windows PowerShell) и сравните с записью. Дополнительно можно выполнить <code>gh attestation verify файл --repo matreya-org/steam-workers</code> (нужна утилита GitHub CLI <code>gh</code>, необязательно): она подтверждает, что файл собран этим репозиторием на GitHub.</p>
-      <p class="en">Next to the archives the release has a <a href="https://github.com/matreya-org/steam-workers/releases/download/v0.1.1/SHA256SUMS">SHA256SUMS</a> file: compute the checksum of your file (<code>shasum -a 256 file</code> on macOS, <code>sha256sum file</code> on Linux, <code>Get-FileHash file</code> in Windows PowerShell) and compare it with its entry. Optionally also run <code>gh attestation verify file --repo matreya-org/steam-workers</code> (needs the GitHub CLI <code>gh</code>; optional): it confirms the file was built by this repository on GitHub.</p>
+      <p class="ru">Рядом с архивами в выпуске лежит файл <a href="https://github.com/matreya-org/steam-workers/releases/download/v0.2.0/SHA256SUMS">SHA256SUMS</a>: посчитайте сумму своего файла (<code>shasum -a 256 файл</code> на macOS, <code>sha256sum файл</code> на Linux, <code>Get-FileHash файл</code> в Windows PowerShell) и сравните с записью. Дополнительно: <code>gh attestation verify файл --repo matreya-org/steam-workers</code> подтверждает, что файл собран этим репозиторием на GitHub.</p>
+      <p class="en">Next to the archives the release has a <a href="https://github.com/matreya-org/steam-workers/releases/download/v0.2.0/SHA256SUMS">SHA256SUMS</a> file: compute the checksum of your file (<code>shasum -a 256 file</code> on macOS, <code>sha256sum file</code> on Linux, <code>Get-FileHash file</code> in Windows PowerShell) and compare it with its entry. Optionally <code>gh attestation verify file --repo matreya-org/steam-workers</code> confirms the file was built by this repository on GitHub.</p>
     </div>
     <div class="adv-item">
       <h3><span class="ru">Из исходников</span><span class="en">From source</span></h3>
-      <p class="ru">Нужен Python 3.9 или новее. Код: <code>git clone https://github.com/matreya-org/steam-workers.git</code> и <code>cd steam-workers</code>, либо Code → Download ZIP на странице репозитория (папка может называться <code>steam-workers-main</code>). Пакет <code>keyring</code> ставить по желанию (если pip откажется ставить пакеты в систему, шаг можно пропустить: ключ тогда попадёт в файл).</p>
-      <p class="en">Python 3.9 or newer is required. Code: <code>git clone https://github.com/matreya-org/steam-workers.git</code> and <code>cd steam-workers</code>, or Code → Download ZIP on the repository page (the folder may be called <code>steam-workers-main</code>). Installing the <code>keyring</code> package is optional (if pip refuses to install into the system Python, skip it: the key then goes into a file).</p>
-      <div class="code" tabindex="0" role="region" aria-label="run from source"><pre>python3 -m pip install keyring
-python3 start.py</pre></div>
-      <p class="ru">Если <code>python3</code> нет (обычно на Windows), пишите <code>python</code> или <code>py</code>. Откроется простое окно. Если в системе нет tkinter или на macOS Tk слишком старый (например 8.5) и окно рисуется пустым, программа сама откроет веб-страницу. Вручную стимпанк-страницу открывает <code>python3 start.py serve</code> (в готовой программе: <code>steam-workers serve</code>). Вручную проверено только на macOS.</p>
-      <p class="en">If <code>python3</code> is missing (usually on Windows), write <code>python</code> or <code>py</code>. A simple window opens. If tkinter is missing, or macOS has a Tk that is too old (for example 8.5) and the window is drawn empty, the program opens the web page by itself. <code>python3 start.py serve</code> opens the steampunk page by hand (in the ready-made program: <code>steam-workers serve</code>). Only macOS was checked by hand.</p>
-    </div>
-    <div class="adv-item">
-      <h3><span class="ru">Другие команды</span><span class="en">Other commands</span></h3>
-      <div class="code" tabindex="0" role="region" aria-label="commands"><pre>python3 start.py serve
-python3 start.py ask "question" [--worker NAME] [--cross]
-python3 start.py status
-python3 start.py selftest
-python3 start.py repair
-python3 start.py keycheck</pre></div>
-      <p class="ru"><code>serve</code> открывает стимпанк-страницу в браузере. <code>ask</code> задаёт вопрос воркеру, <code>--worker</code> выбирает воркера, <code>--cross</code> просит вторую модель перепроверить ответ. <code>keycheck</code> проверяет, что ключ записывается в хранилище и читается обратно. <code>repair</code> переписывает пути воркеров в настройках Antigravity, если вы перенесли программу в другую папку. В готовой программе вместо <code>python3 start.py</code> пишут <code>steam-workers</code>.</p>
-      <p class="en"><code>serve</code> opens the steampunk page in the browser. <code>ask</code> asks a worker a question, <code>--worker</code> picks the worker and <code>--cross</code> asks a second model to double-check. <code>keycheck</code> checks that the key can be written to the key store and read back. <code>repair</code> rewrites the worker paths in the Antigravity settings if you moved the program to another folder. In the ready-made program, write <code>steam-workers</code> instead of <code>python3 start.py</code>.</p>
+      <p class="ru">Нужен Rust (stable). Код: <code>git clone https://github.com/matreya-org/steam-workers.git</code>.</p>
+      <p class="en">Rust (stable) is required. Code: <code>git clone https://github.com/matreya-org/steam-workers.git</code>.</p>
+      <div class="code" tabindex="0" role="region" aria-label="build from source"><pre>cd steam-workers/rust
+cargo test
+cargo build --release</pre></div>
     </div>
     </div>
   </details>
@@ -511,61 +328,46 @@ python3 start.py keycheck</pre></div>
 
 <section class="plate" id="faq" aria-labelledby="h-faq">
   <h2 id="h-faq"><span class="ru">Частые вопросы</span><span class="en">FAQ</span></h2>
-
   <details>
     <summary><span class="ru">Это бесплатно?</span><span class="en">Is it free?</span></summary>
     <div>
-      <p class="ru">Программа открытая, лицензия MIT. Модели с пометкой <code>:free</code> у OpenRouter бесплатны, но у бесплатных моделей свои суточные лимиты запросов. Какие модели бесплатны, решает OpenRouter, и набор может меняться. Именно поэтому ключ делают с лимитом расходов.</p>
-      <p class="en">The program is open source under the MIT licence. OpenRouter models marked <code>:free</code> cost nothing, but free models have their own daily request limits. OpenRouter decides which models are free, and the set can change. That is why the key gets a spend limit.</p>
+      <p class="ru">Программа открытая, лицензия MIT. Модели с пометкой <code>:free</code> у OpenRouter бесплатны, но у них свои суточные лимиты запросов. OpenRouter сам решает, какие модели бесплатны, и набор может меняться. Деньги на счёт класть не нужно.</p>
+      <p class="en">The program is open source under the MIT licence. OpenRouter models marked <code>:free</code> cost nothing, but they have their own daily request limits. OpenRouter decides which models are free, and the set can change. You do not need to put money on the account.</p>
     </div>
   </details>
   <details>
     <summary><span class="ru">Зачем лимит $0.5 на ключе?</span><span class="en">Why a $0.5 limit on the key?</span></summary>
     <div>
-      <p class="ru">Агент видит ключ в своём окружении. Лимит должен ограничить потери, если что-то пойдёт не так. Программа не запускает агентов через OpenRouter, пока у ключа нет такого лимита.</p>
-      <p class="en">The agent sees the key in its environment. The limit is meant to cap your loss if something goes wrong. The program will not start OpenRouter agents until the key has such a limit.</p>
+      <p class="ru">Программа для кода работает от вашего пользователя и могла бы прочитать ключ. Лимит ограничивает потери, если что-то пойдёт не так. Без такого лимита программа не запускает OpenCode. Кнопка входа подставляет лимит сама.</p>
+      <p class="en">The coding app runs as your user and could read the key. The limit caps your loss if something goes wrong. Without such a limit the program will not start OpenCode. The sign-in button prefills the limit itself.</p>
+    </div>
+  </details>
+  <details>
+    <summary><span class="ru">Страница входа пустая в Chrome. Что делать?</span><span class="en">The sign-in page is blank in Chrome. What now?</span></summary>
+    <div>
+      <p class="ru">Такое бывает из-за расширений или кеша сайта в браузере. В окне программы есть ссылка входа и кнопка «Скопировать ссылку»: откройте её в другом браузере (Safari, Firefox) или в окне инкогнито. Ответ вернётся в программу в любом браузере.</p>
+      <p class="en">This can happen because of browser extensions or the site's cache. The program window shows the sign-in link and a "Скопировать ссылку" (copy link) button: open it in another browser (Safari, Firefox) or in a private window. The answer returns to the program in any browser.</p>
     </div>
   </details>
   <details>
     <summary><span class="ru">Можно отправлять личное или рабочее?</span><span class="en">Can I send private or work data?</span></summary>
     <div>
-      <p class="ru">Нет. Бесплатные провайдеры моделей могут записывать запросы. В воркеры отправляйте только публичное. Проверка запроса ловит часть секретов по шаблонам, но это не гарантия.</p>
-      <p class="en">No. Free model providers may log requests. Send only public data to workers. The request check catches some secrets by pattern, but it is not a guarantee.</p>
-    </div>
-  </details>
-  <details>
-    <summary><span class="ru">Воркер заменяет поиск в интернете?</span><span class="en">Does a worker replace web search?</span></summary>
-    <div>
-      <p class="ru">Нет. Он не ходит в сеть, не знает свежих фактов и не пишет код. Он отвечает по вашим текстам и по памяти модели. Пометки о происхождении утверждений ставит сама модель, и она может ошибаться. Проверяйте любой ответ, особенно то, что «из памяти модели».</p>
-      <p class="en">No. It does not browse the web, does not know fresh facts and does not write code. It answers from your texts and from the model's memory. The model itself marks where each claim comes from, and it can be wrong. Check every answer, especially claims marked "from the model's memory".</p>
+      <p class="ru">Нет. Бесплатные провайдеры моделей могут записывать запросы. Пишите нейросети только то, что не секрет.</p>
+      <p class="en">No. Free model providers may log requests. Send the model only what is not secret.</p>
     </div>
   </details>
   <details>
     <summary><span class="ru">Заработает ли на Windows и Linux?</span><span class="en">Will it work on Windows and Linux?</span></summary>
     <div>
-      <p class="ru">Наверняка это неизвестно. Вручную проверялось только на macOS. На Windows и Linux программа собирается и проходит автоматическую проверку на GitHub (запускается без падения), но окно там человек не смотрел и живых запусков с настоящим ключом не было. Если споткнётесь, напишите в Issues.</p>
-      <p class="en">That is not known for sure. Only macOS was checked by hand. On Windows and Linux the program is built and passes an automated check on GitHub (it starts without crashing), but nobody looked at the window there and there were no live runs with a real key. If you hit a problem, please open an issue.</p>
+      <p class="ru">Наверняка это неизвестно. Вживую, с настоящим входом, проверялось только на macOS. На Windows и Linux программа собирается и проходит автоматическую проверку на GitHub (запуск, MCP, окно открывается), но никто не нажимал кнопки в окне. Если что-то не так, напишите в Issues.</p>
+      <p class="en">That is not known for sure. A live run with a real sign-in was done on macOS only. On Windows and Linux the program is built and passes an automated check on GitHub (start, MCP, the window opens), but nobody clicked the buttons there. If something is wrong, please open an issue.</p>
     </div>
   </details>
   <details>
-    <summary><span class="ru">Нужна ли LM Studio?</span><span class="en">Do I need LM Studio?</span></summary>
+    <summary><span class="ru">Это официальный продукт OpenRouter, OpenCode или Google?</span><span class="en">Is this an official OpenRouter, OpenCode or Google product?</span></summary>
     <div>
-      <p class="ru">Только для локального режима запуска агентов. В этом режиме модель работает на вашей машине, а запросы бесплатным провайдерам не отправляются. Режим OpenRouter от LM Studio не зависит.</p>
-      <p class="en">Only for the local mode of starting agents. In that mode the model runs on your machine and requests are not sent to free providers. The OpenRouter mode does not depend on LM Studio.</p>
-    </div>
-  </details>
-  <details>
-    <summary><span class="ru">Где лежат данные?</span><span class="en">Where is my data stored?</span></summary>
-    <div>
-      <p class="ru">В папке <code>~/.steam-workers/</code>: состояние, отчёты, воркеры, материалы. Путь можно поменять переменной окружения <code>STEAMWORKERS_HOME</code>. В репозиторий ничего не пишется.</p>
-      <p class="en">In the <code>~/.steam-workers/</code> folder: state, reports, workers, materials. You can change the path with the <code>STEAMWORKERS_HOME</code> environment variable. Nothing is written into the repository.</p>
-    </div>
-  </details>
-  <details>
-    <summary><span class="ru">Это официальный продукт OpenRouter, Anthropic или Google?</span><span class="en">Is this an official OpenRouter, Anthropic or Google product?</span></summary>
-    <div>
-      <p class="ru">Нет. Проект независимый и не связан с OpenRouter, OpenCode, Anthropic, Google и LM Studio.</p>
-      <p class="en">No. The project is independent and not affiliated with OpenRouter, OpenCode, Anthropic, Google or LM Studio.</p>
+      <p class="ru">Нет. Проект независимый и не связан с OpenRouter, OpenCode, Anthropic и Google.</p>
+      <p class="en">No. The project is independent and not affiliated with OpenRouter, OpenCode, Anthropic or Google.</p>
     </div>
   </details>
   <details>
@@ -578,7 +380,6 @@ python3 start.py keycheck</pre></div>
 </section>
 
 </main>
-
 <footer>
   <div class="links">
     <a href="https://github.com/matreya-org/steam-workers"><span class="ru">Репозиторий</span><span class="en">Repository</span></a>
@@ -588,10 +389,10 @@ python3 start.py keycheck</pre></div>
   <p class="ru">Эта страница статическая: она не отправляет данные и не загружает ничего со сторонних адресов.</p>
   <p class="en">This page is static: it sends no data and loads nothing from third-party addresses.</p>
 </footer>
-
+</div>
+</div>
 <script>
 (function(){
-  /* шестерни: тот же рисунок, что в лаунчере */
   function gear(el,teeth,r1,r2,hole){
     var p='',n=teeth*4,i,r,a,out;
     for(i=0;i<n;i++){a=i/n*2*Math.PI;out=(i%4==1||i%4==2);r=out?r2:r1;p+=(i?'L':'M')+(r*Math.cos(a)).toFixed(1)+' '+(r*Math.sin(a)).toFixed(1)}
@@ -601,28 +402,26 @@ python3 start.py keycheck</pre></div>
   gear(document.getElementById('gA'),16,78,95,18);
   gear(document.getElementById('gB'),20,76,95,22);
   gear(document.getElementById('gC'),12,78,95,16);
-
-  /* система посетителя: подсветить нужную кнопку, остальные остаются видимыми */
-  (function(){
-    var ua=navigator.userAgent||'',pl=navigator.platform||'',os=null;
-    if(/iPhone|iPad|iPod|Android/i.test(ua))os=null;
-    else if(/Mac/i.test(pl)||/Macintosh/.test(ua))os='mac';
-    else if(/Win/i.test(pl)||/Windows/.test(ua))os='win';
-    else if(/Linux|X11|CrOS/i.test(pl+ua))os='linux';
-    if(os){var b=document.querySelector('.dlbtn[data-os="'+os+'"]');if(b)b.classList.add('rec')}
-  })();
-  /* язык */
-  var TITLES={ru:'Steam Workers: помощники на бесплатных моделях, которые читают ваши тексты',en:'Steam Workers: assistants on free models that read your texts'};
+  var ua=navigator.userAgent||'',pl=navigator.platform||'',os=null;
+  if(/iPhone|iPad|iPod|Android/i.test(ua))os=null;
+  else if(/Mac/i.test(pl)||/Macintosh/.test(ua))os='mac';
+  else if(/Win/i.test(pl)||/Windows/.test(ua))os='win';
+  else if(/Linux|X11|CrOS/i.test(pl+ua))os='linux';
+  if(os){var b=document.querySelector('.dlbtn[data-os="'+os+'"]');if(b)b.classList.add('rec')}
+  var TITLES={ru:'Steam Workers: бесплатные нейросети для кода с автопереключением',en:'Steam Workers: free AI models for coding with automatic switching'};
   var btns=document.querySelectorAll('[data-lang]');
-  function setLang(l,save){
-    document.documentElement.lang=l;
-    document.title=TITLES[l];
+  function setLang(l,save){document.documentElement.lang=l;document.title=TITLES[l];
     btns.forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.lang===l))});
-    if(save){try{localStorage.setItem('sw-lang',l)}catch(e){}}
-  }
+    if(save){try{localStorage.setItem('sw-lang',l)}catch(e){}}}
   var saved=null;try{saved=localStorage.getItem('sw-lang')}catch(e){}
   if(saved==='en'||saved==='ru')setLang(saved,false);
   btns.forEach(function(b){b.addEventListener('click',function(){setLang(b.dataset.lang,true)})});
+  /* подсветка текущего раздела в левой панели */
+  var links=[].slice.call(document.querySelectorAll('.side nav a[href^="#"]'));
+  var secs=links.map(function(a){return document.querySelector(a.getAttribute('href'))}).filter(Boolean);
+  function mark(){var y=window.scrollY+120,cur=0;secs.forEach(function(s,i){if(s.offsetTop<=y)cur=i});
+    links.forEach(function(a,i){a.classList.toggle('cur',i===cur)})}
+  window.addEventListener('scroll',mark,{passive:true});mark();
 })();
 </script>
 </body>
