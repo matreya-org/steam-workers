@@ -445,3 +445,17 @@ fn agent_notes_are_added_updated_and_never_wipe_the_users_file() {
     steam_workers::launch::write_git_notes(&f, Path::new("/new/steam-workers")).unwrap();
     assert_eq!(std::fs::read(&f).unwrap(), cp1251, "непонятный файл не трогаем");
 }
+
+#[test]
+fn commit_signature_follows_the_connected_account() {
+    use steam_workers::{gitconnect::Host, launch::write_git_identity};
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join(".gitconfig");
+    write_git_identity(&f, Host::GitHub, "first", Some(1)).unwrap();
+    write_git_identity(&f, Host::GitHub, "second", Some(2)).unwrap();
+    let t = std::fs::read_to_string(&f).unwrap();
+    assert!(t.contains("name = second") && t.contains("2+second@users.noreply.github.com") && !t.contains("first"), "{}", t);
+    std::fs::write(&f, "[user]\n\tname = Mine\n").unwrap();
+    write_git_identity(&f, Host::GitLab, "third", Some(3)).unwrap();
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "[user]\n\tname = Mine\n", "подпись пользователя не трогаем");
+}

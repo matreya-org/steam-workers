@@ -184,7 +184,11 @@ impl App {
         self.rt.spawn(async move {
             let login = gitconnect::connect(host, move |code, url| {
                 let mut s = sh_code.lock().unwrap();
-                s.busy = format!("Код {} уже скопирован: вставьте его на открывшейся странице {} и подтвердите.", code, host.title());
+                let other = match host {
+                    Host::GitHub => "Другой аккаунт: «Use a different account».",
+                    Host::GitLab => "Другой аккаунт: сначала выйдите из GitLab в браузере.",
+                };
+                s.busy = format!("Код {} уже скопирован: вставьте его на открывшейся странице {} и подтвердите. {}", code, host.title(), other);
                 s.signin_url = url.to_string();
                 drop(s);
                 cx_code.copy_text(code.to_string());
@@ -219,7 +223,15 @@ impl App {
             for (host, login) in shown {
                 match login {
                     Some(name) => {
-                        if ui.button(format!("{}: {} · отключить", host.title(), name)).clicked() {
+                        ui.label(format!("{}: {}", host.title(), name));
+                        let hint = match host {
+                            Host::GitHub => "На сайте нажмите «Use a different account»",
+                            Host::GitLab => "Сначала выйдите из GitLab в браузере: иначе войдёт тот же аккаунт",
+                        };
+                        if ui.add_enabled(s.busy.is_empty(), egui::Button::new("Сменить аккаунт")).on_hover_text(hint).clicked() && gitconnect::forget(host).is_ok() {
+                            self.start_git_connect(host);
+                        }
+                        if ui.button("Отключить").clicked() {
                             let _ = gitconnect::forget(host);
                         }
                     }

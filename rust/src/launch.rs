@@ -241,17 +241,26 @@ fn git_hosts() -> Vec<Host> {
     Host::ALL.into_iter().filter(|h| !h.client_id().is_empty() || gitconnect::login(*h).is_some()).collect()
 }
 
+const IDENTITY_MARK: &str = "# steam-workers\n";
+
+/// Подпись коммитов от имени подключённого аккаунта. Файл без нашей пометки не трогаем.
+pub fn write_git_identity(file: &Path, host: Host, login: &str, id: Option<u64>) -> std::io::Result<()> {
+    match std::fs::read(file) {
+        Ok(old) if !old.starts_with(IDENTITY_MARK.as_bytes()) => return Ok(()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Ok(()),
+        _ => {}
+    }
+    let id = id.map(|i| format!("{}{}", i, if host == Host::GitHub { "+" } else { "-" })).unwrap_or_default();
+    std::fs::write(file, format!("{}[user]\n\tname = {}\n\temail = {}{}@users.noreply.{}.com\n", IDENTITY_MARK, login, id, login, host.id()))
+}
+
 /// Перед запуском: подсказка нейросети и подпись коммитов.
 fn prepare_git(exe: &Path, notes: &str) -> std::io::Result<()> {
     if git_hosts().is_empty() {
         return Ok(());
     }
-    let gitconfig = paths::agent_home().join(".gitconfig");
     if let Some((host, login)) = Host::ALL.into_iter().find_map(|h| gitconnect::login(h).map(|l| (h, l))) {
-        if !gitconfig.exists() {
-            let id = gitconnect::account_id(host).map(|i| format!("{}{}", i, if host == Host::GitHub { "+" } else { "-" })).unwrap_or_default();
-            std::fs::write(gitconfig, format!("[user]\n\tname = {}\n\temail = {}{}@users.noreply.{}.com\n", login, id, login, host.id()))?;
-        }
+        write_git_identity(&paths::agent_home().join(".gitconfig"), host, &login, gitconnect::account_id(host))?;
     }
     write_git_notes(&paths::sandbox_dir().join(notes), exe)
 }

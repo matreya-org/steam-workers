@@ -123,7 +123,7 @@ class MainActivity : Activity() {
                     val state = states[host]
                     gitButtons[host]?.apply {
                         visibility = if (state != null && (state.ready || state.login != null)) View.VISIBLE else View.GONE
-                        text = state?.login?.let { "$title: $it · отключить" } ?: "Подключить $title"
+                        text = state?.login?.let { "$title: $it · изменить" } ?: "Подключить $title"
                     }
                 }
             }
@@ -136,15 +136,30 @@ class MainActivity : Activity() {
             else setNote("Сначала закончите или отмените вход на другом сайте.")
             return
         }
-        if (git[host]?.login != null) {
+        val login = git[host]?.login
+        if (login != null) {
             AlertDialog.Builder(this)
-                .setTitle("Отключить $title?")
-                .setMessage("Приложение забудет доступ. Полностью отозвать его можно в настройках $title.")
-                .setPositiveButton("Отключить") { _, _ -> thread { Engine.disconnectGit(this, host); refreshGit() } }
-                .setNegativeButton("Оставить", null)
+                .setTitle("$title: $login")
+                .setMessage("Сменить аккаунт: ${otherAccountHint(host)}\n\nОтключить: приложение забудет доступ. Полностью отозвать его можно в настройках $title.")
+                .setPositiveButton("Сменить аккаунт") { _, _ ->
+                    thread {
+                        Engine.disconnectGit(this, host)
+                        runOnUiThread { if (!gitBusy) startGitSignIn(host, title) }
+                    }
+                }
+                .setNeutralButton("Отключить") { _, _ -> thread { Engine.disconnectGit(this, host); refreshGit() } }
+                .setNegativeButton("Закрыть", null)
                 .show()
             return
         }
+        startGitSignIn(host, title)
+    }
+
+    private fun otherAccountHint(host: String) =
+        if (host == "github") "на странице GitHub нажмите «Use a different account»."
+        else "сначала выйдите из GitLab в браузере, иначе войдёт тот же аккаунт."
+
+    private fun startGitSignIn(host: String, title: String) {
         gitBusy = true
         gitConnecting = host
         setNote("Получаю код для входа в $title…")
@@ -156,7 +171,7 @@ class MainActivity : Activity() {
                 onCode = { code -> runOnUiThread {
                     (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("code", code))
                     gitButtons[host]?.text = "Код $code · отменить вход"
-                    note.text = "Код $code скопирован. Вставьте его на сайте $title, если он спросит, и подтвердите доступ."
+                    note.text = "Код $code скопирован. Вставьте его на сайте $title, если он спросит, и подтвердите доступ. Другой аккаунт: ${otherAccountHint(host)}"
                     Toast.makeText(this, "Код $code скопирован", Toast.LENGTH_LONG).show()
                 } },
                 onUrl = { url -> runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Throwable) { note.text = "Не удалось открыть браузер. Адрес: $url" } } })
