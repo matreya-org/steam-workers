@@ -1,4 +1,5 @@
 //! Окно для новичков: слева разделы, справа содержимое. Автоматический выбор модели, вход через OpenRouter, запуск программы для кода одной кнопкой.
+use crate::gitconnect::{self, Host};
 use crate::{keystore, launch, oauth, openrouter, paths, texts};
 use eframe::egui;
 use std::sync::{Arc, Mutex};
@@ -162,6 +163,73 @@ impl App {
             )
             .await;
             Self::finish_key(&shared, &ctx, res.map_err(|e| e.to_string())).await;
+        });
+    }
+
+    /// Вход в GitHub или GitLab по коду: код копируется сам, страница открывается сама.
+    fn start_git_connect(&self, host: Host) {
+        let shared = self.shared.clone();
+        let ctx = self.ctx.clone();
+        {
+            let mut s = shared.lock().unwrap();
+            if !s.busy.is_empty() {
+                return;
+            }
+            s.busy = format!("Получаю код для входа в {}…", host.title());
+            s.note.clear();
+        }
+        self.cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+        let cancel = self.cancel.clone();
+        let (sh_code, cx_code) = (shared.clone(), ctx.clone());
+        self.rt.spawn(async move {
+            let login = gitconnect::connect(host, move |code, url| {
+                let mut s = sh_code.lock().unwrap();
+                s.busy = format!("Код {} уже скопирован: вставьте его на открывшейся странице {} и подтвердите.", code, host.title());
+                s.signin_url = url.to_string();
+                drop(s);
+                cx_code.copy_text(code.to_string());
+                cx_code.request_repaint();
+                let _ = opener::open(url);
+            });
+            let stopped = async {
+                while !cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            };
+            let res = tokio::select! {
+                r = login => r.map(|name| format!("{} подключён: {}. Скажите нейросети: «выложи проект в {}».", host.title(), name, host.title())),
+                _ = stopped => Err(anyhow::anyhow!("Вход отменён")),
+            };
+            let mut s = shared.lock().unwrap();
+            s.busy.clear();
+            s.signin_url.clear();
+            s.note_is_error = res.is_err();
+            s.note = res.unwrap_or_else(|e| e.to_string());
+            drop(s);
+            ctx.request_repaint();
+        });
+    }
+
+    fn git_buttons(&mut self, ui: &mut egui::Ui, s: &Shared) {
+        let shown: Vec<(Host, Option<String>)> = Host::ALL.into_iter().map(|h| (h, gitconnect::login(h))).filter(|(h, l)| l.is_some() || !h.client_id().is_empty()).collect();
+        if shown.is_empty() {
+            return;
+        }
+        ui.horizontal(|ui| {
+            for (host, login) in shown {
+                match login {
+                    Some(name) => {
+                        if ui.button(format!("{}: {} · отключить", host.title(), name)).clicked() {
+                            let _ = gitconnect::forget(host);
+                        }
+                    }
+                    None => {
+                        if ui.add_enabled(s.busy.is_empty(), egui::Button::new(format!("Подключить {}", host.title()))).clicked() {
+                            self.start_git_connect(host);
+                        }
+                    }
+                }
+            }
         });
     }
 
@@ -390,6 +458,7 @@ impl App {
             self.settings.autostart = auto;
             save_settings(&self.settings);
         }
+        self.git_buttons(ui, s);
         self.note_ui(ui, s);
     }
 

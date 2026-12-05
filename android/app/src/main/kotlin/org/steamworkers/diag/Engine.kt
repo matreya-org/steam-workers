@@ -47,9 +47,11 @@ object Engine {
     fun binDir(c: Context): File {
         val dir = File(c.filesDir, "bin").apply { mkdirs() }
         val target = "${c.applicationInfo.nativeLibraryDir}/$BUN"
-        for (name in listOf("bun", "bunx")) {
+        // sw — наша программа: через неё нейросеть отправляет проекты в GitHub и GitLab
+        val sw = "${c.applicationInfo.nativeLibraryDir}/$ROUTER"
+        for ((name, to) in listOf("bun" to target, "bunx" to target, "sw" to sw)) {
             val link = File(dir, name)
-            try { link.delete(); android.system.Os.symlink(target, link.path) } catch (_: Throwable) {}
+            try { link.delete(); android.system.Os.symlink(to, link.path) } catch (_: Throwable) {}
         }
         return dir
     }
@@ -57,9 +59,18 @@ object Engine {
     /** Подсказка для нейросети: что за среда, как показать сайт пользователю. Не перезаписываем, если файл уже есть (пользователь мог его править). */
     fun ensureAgentNotes(c: Context) {
         val f = File(workspace(c), "AGENTS.md")
-        if (f.exists()) return
-        f.writeText(AGENT_NOTES)
+        if (!f.exists()) f.writeText(AGENT_NOTES + GIT_NOTES)
+        // заметки прежней версии: дописываем только новый раздел, остальное пользователь мог править
+        else if (!f.readText().contains("sw publish")) f.appendText(GIT_NOTES)
     }
+
+    private const val GIT_NOTES = """
+## GitHub and GitLab
+There is no git here. To put a project on GitHub or GitLab run `sw publish <folder>`.
+Options: `--to github|gitlab`, `--name repo` or `--name owner/repo`, `--message "text"`, `--public`, `--existing`.
+A new repository is private. Use `--public` or `--existing` (write into a repository this folder was never sent to) only after the user agreed. Files are added and updated, never deleted.
+`sw connections` shows who is signed in. If nobody is, ask the user to press «Подключить GitHub» (or GitLab) on the app's main screen. Never ask the user for passwords or tokens.
+"""
 
     private const val AGENT_NOTES = """# Where you are running
 
@@ -129,6 +140,63 @@ Keep answers short and use the language of the user.
         } catch (e: Throwable) {
             onLine("${e.javaClass.simpleName}: ${e.message}")
             false
+        }
+    }
+
+    /** Вход настроен в этой сборке (ready) и под каким именем выполнен (login). */
+    data class Git(val ready: Boolean, val login: String?)
+
+    private fun routerRun(c: Context, vararg args: String): Process {
+        val pb = ProcessBuilder(listOf("${c.applicationInfo.nativeLibraryDir}/$ROUTER") + args).redirectErrorStream(true)
+        pb.environment().putAll(routerEnv(c))
+        return pb.start()
+    }
+
+    /** Строки вида `github ready=yes login=имя` от `libswrouter.so connections`. */
+    fun gitStates(c: Context): Map<String, Git> = try {
+        val p = routerRun(c, "connections")
+        val lines = p.inputStream.bufferedReader().readLines()
+        p.waitFor()
+        lines.mapNotNull { line ->
+            val parts = line.split(" ")
+            if (parts.size < 3) null
+            else parts[0] to Git(parts[1] == "ready=yes", parts[2].removePrefix("login=").takeIf { it != "-" })
+        }.toMap()
+    } catch (_: Throwable) { emptyMap() }
+
+    fun disconnectGit(c: Context, host: String) {
+        try { routerRun(c, "disconnect", host).waitFor() } catch (_: Throwable) {}
+    }
+
+    @Volatile private var connecting: Process? = null
+    @Volatile private var cancelled = false
+
+    fun cancelGit() {
+        cancelled = true
+        connecting?.destroy()
+    }
+
+    /** Вход по коду. Возвращает null при успехе, иначе текст отказа. Блокирует поток до конца входа. */
+    fun connectGit(c: Context, host: String, onCode: (String) -> Unit, onUrl: (String) -> Unit): String? {
+        return try {
+            cancelled = false
+            val p = routerRun(c, "connect", host)
+            connecting = p
+            var last = ""
+            var ok = false
+            p.inputStream.bufferedReader().forEachLine { l ->
+                when {
+                    l.startsWith("CODE ") -> onCode(l.removePrefix("CODE ").trim())
+                    l.startsWith("OPEN ") -> onUrl(l.removePrefix("OPEN ").trim())
+                    l.startsWith("OK ") -> ok = true
+                    l.isNotBlank() -> last = l
+                }
+            }
+            if (p.waitFor() == 0 && ok) null else if (cancelled) "Вход отменён" else last.ifBlank { "Вход не удался" }
+        } catch (e: Throwable) {
+            if (cancelled) "Вход отменён" else "${e.javaClass.simpleName}: ${e.message}"
+        } finally {
+            connecting = null
         }
     }
 

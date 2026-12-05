@@ -107,6 +107,9 @@ class EngineService : Service() {
             env["OPENCODE_DISABLE_CLAUDE_CODE"] = "1"
             env["OPENCODE_CONFIG_CONTENT"] = Engine.openCodeConfig(rport, rtoken, Engine.allowlistDir(this).path)
             env["SW_PORT"] = ocPort.toString()
+            // чтобы команда sw в оболочке нейросети нашла подключения GitHub и GitLab
+            env["STEAMWORKERS_HOME"] = Engine.swHome(this).path
+            env["STEAMWORKERS_KEYSTORE"] = "file"
             opb.redirectErrorStream(true)
             opb.redirectOutput(File(filesDir, "opencode.log"))
             oc = opb.start()

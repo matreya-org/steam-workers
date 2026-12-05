@@ -1,11 +1,12 @@
 //! Запуск программ для кода через локальный роутер: OpenCode Desktop (окно) и Claude Code (в терминале), в изолированной среде.
+use crate::gitconnect::{self, Host};
 use crate::errors::{refused, SwError};
 use crate::router::{self, Inner, RouterConfig, VIRTUAL_MODEL};
 use crate::state::Store;
 use crate::{chain, keystore, openrouter, paths};
 use base64::Engine;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
@@ -187,6 +188,74 @@ fn opencode_env() -> Vec<(String, String)> {
     v
 }
 
+// ---------- GitHub и GitLab для нейросети ----------
+/// Настройки git для окружения нейросети: пароль для подключённых сайтов даёт наша программа.
+/// Пустое значение отменяет системные помощники паролей (у чужой домашней папки они только мешают).
+pub fn git_env(exe: &Path, data_dir: &Path, sites: &[String]) -> Vec<(String, String)> {
+    let exe = exe.display().to_string().replace('\\', "/");
+    let mut v = vec![("STEAMWORKERS_HOME".to_string(), data_dir.display().to_string())];
+    let mut n = 0;
+    for site in sites {
+        for value in [String::new(), format!("!\"{}\" git-credential", exe)] {
+            v.push((format!("GIT_CONFIG_KEY_{}", n), format!("credential.{}.helper", site)));
+            v.push((format!("GIT_CONFIG_VALUE_{}", n), value));
+            n += 1;
+        }
+    }
+    v.push(("GIT_CONFIG_COUNT".to_string(), n.to_string()));
+    v
+}
+
+const NOTES_START: &str = "<!-- steam-workers git -->";
+const NOTES_END: &str = "<!-- /steam-workers git -->";
+
+/// Подсказка нейросети в её заметках: наш раздел обновляется, остальной текст не трогаем.
+pub fn write_git_notes(file: &Path, exe: &Path) -> std::io::Result<()> {
+    let old = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) => return Ok(()), // не читается как текст: лучше без подсказки, чем затереть чужое
+    };
+    let section = format!(
+        "{}\n## GitHub and GitLab\nSigned-in sites work with `git clone`, `pull` and `push` over HTTPS, no password needed.\n\
+         To create a repository from a folder or upload it run `\"{}\" publish <folder>` (in PowerShell put `&` before it).\n\
+         Options: --to github|gitlab, --name, --message, --public, --existing.\n\
+         A new repository is private. Use --public or --existing only after the user agreed to that. Never ask for passwords or tokens.\n\
+         If a site is not signed in, ask the user to press its «Подключить» button in Steam Workers.\n{}\n",
+        NOTES_START,
+        exe.display(),
+        NOTES_END
+    );
+    let new = match (old.find(NOTES_START), old.find(NOTES_END)) {
+        (Some(a), Some(b)) if a < b => {
+            let rest = old[b + NOTES_END.len()..].strip_prefix('\n').unwrap_or(&old[b + NOTES_END.len()..]);
+            format!("{}{}{}", &old[..a], section, rest)
+        }
+        _ => format!("{}{}{}", old, if old.is_empty() { "" } else { "\n" }, section),
+    };
+    std::fs::write(file, new)
+}
+
+/// Сайты, с которыми нейросеть может работать: вход настроен в этой сборке или уже выполнен.
+fn git_hosts() -> Vec<Host> {
+    Host::ALL.into_iter().filter(|h| !h.client_id().is_empty() || gitconnect::login(*h).is_some()).collect()
+}
+
+/// Перед запуском: подсказка нейросети и подпись коммитов.
+fn prepare_git(exe: &Path, notes: &str) -> std::io::Result<()> {
+    if git_hosts().is_empty() {
+        return Ok(());
+    }
+    let gitconfig = paths::agent_home().join(".gitconfig");
+    if let Some((host, login)) = Host::ALL.into_iter().find_map(|h| gitconnect::login(h).map(|l| (h, l))) {
+        if !gitconfig.exists() {
+            let id = gitconnect::account_id(host).map(|i| format!("{}{}", i, if host == Host::GitHub { "+" } else { "-" })).unwrap_or_default();
+            std::fs::write(gitconfig, format!("[user]\n\tname = {}\n\temail = {}{}@users.noreply.{}.com\n", login, id, login, host.id()))?;
+        }
+    }
+    write_git_notes(&paths::sandbox_dir().join(notes), exe)
+}
+
 // ---------- поиск программ ----------
 pub fn opencode_desktop() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("OPENCODE_DESKTOP_PATH") {
@@ -267,6 +336,11 @@ pub async fn launch_with(target: &str, say: &(dyn Fn(String) + Send + Sync)) -> 
         }
     })?;
     let run = start_router(key.clone()).await?;
+    // не current_exe: у оконной программы пароль git и publish должна давать консольная рядом с ней
+    let me = crate::workers::console_exe();
+    let sites: Vec<String> = git_hosts().into_iter().map(Host::web).collect();
+    let git = git_env(&me, &paths::data_dir(), &sites);
+    prepare_git(&me, if target == "claude" { "CLAUDE.md" } else { "AGENTS.md" })?;
     let status = match target {
         "opencode" => {
             let exe = opencode_desktop().ok_or_else(|| SwError::Missing("OpenCode Desktop не найден. Установите его с https://opencode.ai и повторите.".into()))?;
@@ -299,6 +373,7 @@ pub async fn launch_with(target: &str, say: &(dyn Fn(String) + Send + Sync)) -> 
                 .arg(paths::sandbox_dir())
                 .env_clear()
                 .envs(opencode_env())
+                .envs(git.clone())
                 .current_dir(paths::sandbox_dir())
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -313,7 +388,7 @@ pub async fn launch_with(target: &str, say: &(dyn Fn(String) + Send + Sync)) -> 
             let exe = claude_bin().ok_or_else(|| SwError::Missing("Claude Code не найден. Установите: https://claude.com/claude-code".into()))?;
             std::fs::create_dir_all(paths::cc_config())?;
             let mut cmd = Command::new(&exe);
-            cmd.env_clear().envs(isolated_env(false)).envs(claude_env(run.port, &run.token)).current_dir(paths::sandbox_dir());
+            cmd.env_clear().envs(isolated_env(false)).envs(claude_env(run.port, &run.token)).envs(git.clone()).current_dir(paths::sandbox_dir());
             if let Some(h) = directories::UserDirs::new() {
                 let egm = h.home_dir().join(".claude/plugins/marketplaces/egm");
                 if egm.join("plugin.json").exists() {

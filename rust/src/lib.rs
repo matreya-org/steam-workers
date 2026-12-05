@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 pub mod chain;
 pub mod errors;
+pub mod gitconnect;
 #[cfg(not(target_os = "android"))]
 pub mod gui;
 pub mod guards;
@@ -10,6 +11,7 @@ pub mod mcp;
 pub mod oauth;
 pub mod openrouter;
 pub mod paths;
+pub mod publish;
 pub mod ratelimit;
 pub mod research;
 pub mod router;
@@ -53,6 +55,33 @@ enum Cmd {
     },
     /// MCP-сервер воркера (его запускают программы для кода)
     Mcp { name: String },
+    /// Подключить GitHub или GitLab входом по коду: печатает `CODE <код>`, `OPEN <адрес>`, затем `OK login=...`
+    Connect { host: String },
+    /// Кто подключён: по строке на сайт, `ready=yes` если вход настроен в этой сборке
+    Connections,
+    /// Забыть доступ к GitHub или GitLab
+    Disconnect { host: String },
+    /// Отправить папку проекта в репозиторий (новый создаётся приватным)
+    Publish {
+        dir: std::path::PathBuf,
+        /// github или gitlab; по умолчанию тот, что подключён
+        #[arg(long)]
+        to: Option<String>,
+        /// имя репозитория (или owner/repo); по умолчанию имя папки
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        message: Option<String>,
+        /// создать новый репозиторий открытым
+        #[arg(long)]
+        public: bool,
+        /// записать в уже существующий репозиторий, куда эта папка ещё не отправлялась
+        #[arg(long)]
+        existing: bool,
+    },
+    /// Помощник git для паролей (его вызывает сам git)
+    #[command(hide = true)]
+    GitCredential { op: String },
     /// Управление воркерами
     Worker {
         #[command(subcommand)]
@@ -181,6 +210,50 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             Ok(())
         }
         Some(Cmd::Mcp { name }) => mcp::run(&name).await,
+        Some(Cmd::Connect { host }) => {
+            let host = gitconnect::Host::parse(&host)?;
+            let login = gitconnect::connect(host, |code, url| {
+                println!("CODE {}", code);
+                println!("OPEN {}", url);
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+            })
+            .await?;
+            println!("OK login={}", login);
+            Ok(())
+        }
+        Some(Cmd::Connections) => {
+            for h in gitconnect::Host::ALL {
+                println!("{} ready={} login={}", h.id(), if h.client_id().is_empty() { "no" } else { "yes" }, gitconnect::login(h).unwrap_or_else(|| "-".into()));
+            }
+            Ok(())
+        }
+        Some(Cmd::Disconnect { host }) => {
+            let host = gitconnect::Host::parse(&host)?;
+            gitconnect::forget(host)?;
+            println!("{}: доступ забыт. Отозвать его полностью можно в настройках сайта.", host.title());
+            Ok(())
+        }
+        Some(Cmd::Publish { dir, to, name, message, public, existing }) => {
+            let to = to.map(|t| gitconnect::Host::parse(&t)).transpose()?;
+            let done = publish::publish(&dir, publish::Options { to, name, message, public, existing }).await?;
+            for s in &done.skipped {
+                println!("Не отправлено (секрет, слишком большой файл или занятое место): {}", s);
+            }
+            let kind = if done.private { "закрытый" } else { "открытый" };
+            println!("Отправлено изменённых файлов: {}. Репозиторий{} {}: {}", done.files, if done.created { " новый," } else { "," }, kind, done.url);
+            Ok(())
+        }
+        Some(Cmd::GitCredential { op }) => {
+            if op != "get" {
+                return Ok(()); // store и erase: хранить за git нечего
+            }
+            let mut ask = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut ask)?;
+            if let Some(answer) = gitconnect::credential(&ask).await? {
+                print!("{}", answer);
+            }
+            Ok(())
+        }
         Some(Cmd::Worker { cmd }) => {
             match cmd {
                 WorkerCmd::List => {

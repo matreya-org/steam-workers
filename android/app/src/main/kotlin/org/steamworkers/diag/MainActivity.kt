@@ -3,6 +3,8 @@ package org.steamworkers.diag
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -13,11 +15,13 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.View
 import android.view.WindowInsets
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import kotlin.concurrent.thread
 
 /** Главный экран: одна главная кнопка. Вход, запуск движка и открытие OpenCode выполняются по порядку. */
@@ -28,6 +32,11 @@ class MainActivity : Activity() {
     private lateinit var note: TextView
     private lateinit var primary: Button
     @Volatile private var busy = false
+    @Volatile private var gitBusy = false
+    private var gitConnecting = ""
+    private var git: Map<String, Engine.Git> = emptyMap()
+    private val gitButtons = mutableMapOf<String, Button>()
+    private val gitHosts = listOf("github" to "GitHub", "gitlab" to "GitLab")
 
     private val bg = Color.parseColor("#1B1B1B")
     private val card = Color.parseColor("#262626")
@@ -65,6 +74,12 @@ class MainActivity : Activity() {
             startService(Intent(this, EngineService::class.java).setAction(EngineService.ACTION_STOP))
         }, lp(top = 10))
         col.addView(button("Войти в OpenRouter заново", card) { thread { signInFlow(force = true) } }, lp(top = 10))
+        for ((host, title) in gitHosts) {
+            val b = button("Подключить $title", card) { onGit(host, title) }
+            b.visibility = View.GONE // показываем, когда программа подтвердит, что вход настроен
+            gitButtons[host] = b
+            col.addView(b, lp(top = 10))
+        }
 
         note = text("", 14f, Color.parseColor("#FFC878"), top = 16)
         col.addView(note)
@@ -95,6 +110,61 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         tick()
+        refreshGit()
+    }
+
+    private fun refreshGit() {
+        if (gitBusy) return // на кнопке сейчас код входа
+        thread {
+            val states = Engine.gitStates(this)
+            runOnUiThread {
+                git = states
+                for ((host, title) in gitHosts) {
+                    val state = states[host]
+                    gitButtons[host]?.apply {
+                        visibility = if (state != null && (state.ready || state.login != null)) View.VISIBLE else View.GONE
+                        text = state?.login?.let { "$title: $it · отключить" } ?: "Подключить $title"
+                    }
+                }
+            }
+        }
+    }
+
+    private fun onGit(host: String, title: String) {
+        if (gitBusy) {
+            if (host == gitConnecting) Engine.cancelGit()
+            else setNote("Сначала закончите или отмените вход на другом сайте.")
+            return
+        }
+        if (git[host]?.login != null) {
+            AlertDialog.Builder(this)
+                .setTitle("Отключить $title?")
+                .setMessage("Приложение забудет доступ. Полностью отозвать его можно в настройках $title.")
+                .setPositiveButton("Отключить") { _, _ -> thread { Engine.disconnectGit(this, host); refreshGit() } }
+                .setNegativeButton("Оставить", null)
+                .show()
+            return
+        }
+        gitBusy = true
+        gitConnecting = host
+        setNote("Получаю код для входа в $title…")
+        gitButtons[host]?.text = "Отменить вход в $title"
+        thread {
+            // пока открыт браузер, служба переднего плана сохраняет приложению доступ в сеть
+            try { startForegroundService(Intent(this, DiagService::class.java)) } catch (_: Throwable) {}
+            val error = Engine.connectGit(this, host,
+                onCode = { code -> runOnUiThread {
+                    (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("code", code))
+                    gitButtons[host]?.text = "Код $code · отменить вход"
+                    note.text = "Код $code скопирован. Вставьте его на сайте $title, если он спросит, и подтвердите доступ."
+                    Toast.makeText(this, "Код $code скопирован", Toast.LENGTH_LONG).show()
+                } },
+                onUrl = { url -> runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Throwable) { note.text = "Не удалось открыть браузер. Адрес: $url" } } })
+            startService(Intent(this, DiagService::class.java).setAction(DiagService.ACTION_STOP))
+            setNote(error ?: "$title подключён. Скажите нейросети: «выложи проект в $title».")
+            gitBusy = false
+            refreshGit()
+        }
     }
 
     override fun onPause() {
