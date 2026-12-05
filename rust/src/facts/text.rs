@@ -43,7 +43,7 @@ fn named_entity(name: &str) -> Option<char> {
 
 /// Разбирает сущность в начале `s` (после `&`): возвращает символ и длину разобранного (включая `;`).
 fn entity(s: &str) -> Option<(char, usize)> {
-    let semi = s[..s.len().min(40)].find(';')?;
+    let semi = s.find(';').filter(|&i| i < 40)?;
     let body = &s[..semi];
     let ch = if let Some(num) = body.strip_prefix('#') {
         let (digits, radix) = match num.strip_prefix(['x', 'X']) {
@@ -194,5 +194,14 @@ mod tests {
         assert_eq!(norm("a &amp b"), "a &amp b");
         assert_eq!(norm("a &#150; b"), "a &#150; b");
         assert_eq!(norm("a &amp; b"), "a & b");
+    }
+
+    #[test]
+    fn ampersand_before_cyrillic_does_not_panic() {
+        let t = "Ivan & привет мир и ещё много слов тут и там";
+        assert_eq!(norm(t), t);
+        assert!(quote_ok("привет мир и ещё много слов", t));
+        let long = format!("{}\n{}", t.repeat(120), "& привет мир и ещё много слов тут");
+        assert!(select("ivan", &long).chars().count() <= EXCERPT_LIMIT);
     }
 }
