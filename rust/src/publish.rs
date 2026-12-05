@@ -3,6 +3,7 @@
 use crate::errors::{network, refused};
 use crate::gitconnect::{self, Host};
 use crate::openrouter;
+use crate::secrets;
 use base64::Engine as _;
 use reqwest::Method;
 use serde_json::{json, Value};
@@ -119,43 +120,10 @@ impl File {
     }
 }
 
-fn secret_name(name: &str) -> bool {
-    let n = name.to_ascii_lowercase();
-    n.starts_with(".env.") && !n.ends_with(".example")
-        || [".env", ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"].iter().any(|e| n.ends_with(e))
-        || [".envrc", ".git-credentials", ".npmrc", ".netrc", ".pypirc", ".dev.vars", "secrets.toml", "secrets.json", "secrets.yaml", "secrets.yml", "keystore.properties", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials.json", "git-tokens.json"].contains(&n.as_str())
-        || n.ends_with(".json") && ["service-account", "service_account", "serviceaccount"].iter().any(|s| n.contains(s))
-}
-
-/// Папки, целиком состоящие из ключей и паролей.
-const KEY_FOLDERS: [&str; 3] = [".ssh", ".aws", ".gnupg"];
-
-/// Ключи узнаём по виду: наши, GitHub, GitLab и частых сервисов, к которым нейросеть могла писать код.
-const KEY_PATTERNS: &str = concat!(
-    r"sk-or-v1-[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_\-]{20,}",
-    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----",
-    r"|\bsk-(?:proj|svcacct|ant-api\d\d)-[A-Za-z0-9_\-]{32,}|\bsk-[A-Za-z0-9]{40,}",
-    r"|\bAIza[A-Za-z0-9_\-]{35}|\bAKIA[A-Z0-9]{16}\b|\b[sr]k_live_[A-Za-z0-9]{20,}|\bxox[abprs]-[A-Za-z0-9\-]{20,}",
-    r"|\b\d{8,10}:AA[A-Za-z0-9_\-]{32,}|\bhf_[A-Za-z0-9]{30,}|\bnvapi-[A-Za-z0-9_\-]{40,}",
-);
-
-/// Что нельзя отдавать целиком: всё, внутри чего лежат наши данные или домашняя папка, сами данные (кроме рабочей
-/// папки нейросети) и папки с ключами.
-fn forbidden(dir: &Path) -> bool {
-    let real = |p: std::path::PathBuf| p.canonicalize().unwrap_or(p);
-    let data = real(crate::paths::data_dir());
-    let home = directories::UserDirs::new().map(|u| real(u.home_dir().to_path_buf()));
-    data.starts_with(dir)
-        || home.is_some_and(|h| h.starts_with(dir))
-        || dir.starts_with(&data) && !dir.starts_with(data.join("agent").join("sandbox"))
-        || dir.components().any(|c| KEY_FOLDERS.iter().any(|k| c.as_os_str() == *k))
-}
-
 /// Файлы проекта: без служебных папок и того, что в .gitignore. Секреты и крупные файлы называются в `skipped`.
 fn collect(dir: &Path) -> anyhow::Result<(Vec<File>, Vec<String>)> {
-    let ours = gitconnect::secrets();
     // к связке ключей из окружения нейросети не обращаемся: ключи узнаём по виду
-    let looks_secret = regex::bytes::Regex::new(KEY_PATTERNS).expect("шаблон ключей");
+    let scanner = secrets::Scanner::new(&gitconnect::secrets());
     let (mut files, mut skipped, mut total) = (Vec::new(), Vec::new(), 0u64);
     let walk = ignore::WalkBuilder::new(dir)
         .hidden(false)
@@ -176,13 +144,13 @@ fn collect(dir: &Path) -> anyhow::Result<(Vec<File>, Vec<String>)> {
         }
         let rel = e.path().strip_prefix(dir)?.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/");
         let meta = e.metadata()?;
-        let in_key_folder = rel.split('/').any(|p| KEY_FOLDERS.contains(&p));
-        if in_key_folder || secret_name(&e.file_name().to_string_lossy()) || meta.len() > MAX_FILE {
+        let in_key_folder = secrets::in_key_folder(Path::new(&rel));
+        if in_key_folder || secrets::secret_name(&e.file_name().to_string_lossy()) || meta.len() > MAX_FILE {
             skipped.push(rel);
             continue;
         }
         let bytes = std::fs::read(e.path())?;
-        if looks_secret.is_match(&bytes) || ours.iter().any(|s| bytes.windows(s.len()).any(|w| w == s.as_bytes())) {
+        if scanner.has_secret_bytes(&bytes) {
             skipped.push(rel);
             continue;
         }
@@ -271,7 +239,7 @@ pub async fn publish(dir: &Path, opt: Options) -> anyhow::Result<Done> {
     if !dir.is_dir() {
         return refused("Нужна папка проекта, а не файл");
     }
-    if forbidden(&dir) {
+    if secrets::forbidden(&dir, &crate::paths::data_dir()) {
         return refused("Эту папку отправлять нельзя: внутри личные файлы, ключи или данные программы. Укажите папку самого проекта");
     }
     let token = gitconnect::access_token(host).await?;

@@ -12,6 +12,7 @@ pub mod project;
 pub mod publish;
 pub mod ratelimit;
 pub mod router;
+pub mod secrets;
 #[cfg(not(target_os = "android"))]
 pub mod space;
 pub mod state;
