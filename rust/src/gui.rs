@@ -1,6 +1,7 @@
 //! Окно для новичков: слева разделы, справа содержимое. Автоматический выбор модели, вход через OpenRouter, запуск программы для кода одной кнопкой.
 use crate::gitconnect::{self, Host};
 use crate::uistate::{self, Mark, Setup};
+use crate::space::{self, ACCENT, ACCENT_HOVER, BAD, GOOD, WARN};
 use crate::{keystore, launch, oauth, openrouter, paths, texts};
 use eframe::egui;
 use std::sync::{Arc, Mutex};
@@ -35,12 +36,6 @@ impl Shared {
         uistate::setup(self.key_present, self.checking, self.limit_ok, self.halted)
     }
 }
-
-const ACCENT: egui::Color32 = egui::Color32::from_rgb(0, 92, 128);
-const ACCENT_HOVER: egui::Color32 = egui::Color32::from_rgb(0, 112, 156);
-const GOOD: egui::Color32 = egui::Color32::from_rgb(140, 220, 160);
-const BAD: egui::Color32 = egui::Color32::from_rgb(255, 150, 120);
-const WARN: egui::Color32 = egui::Color32::from_rgb(255, 200, 120);
 
 /// Главное действие страницы: единственная залитая кнопка.
 fn primary_button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
@@ -125,8 +120,7 @@ impl App {
     fn new(cc: &eframe::CreationContext<'_>, rt: tokio::runtime::Handle) -> Self {
         cc.egui_ctx.set_theme(egui::ThemePreference::Dark);
         cc.egui_ctx.all_styles_mut(|style| {
-            // обычный текст светлее стандартного: серый по умолчанию читается плохо
-            style.visuals.widgets.noninteractive.fg_stroke.color = egui::Color32::from_gray(205);
+            space::apply(&mut style.visuals);
             style.spacing.item_spacing = egui::vec2(10.0, 10.0);
             style.spacing.button_padding = egui::vec2(14.0, 8.0);
             for (ts, size) in [(egui::TextStyle::Body, 16.0), (egui::TextStyle::Button, 16.0), (egui::TextStyle::Heading, 26.0), (egui::TextStyle::Small, 13.0)] {
@@ -309,12 +303,13 @@ impl App {
         ui.add_space(8.0);
         ui.separator();
         ui.label(egui::RichText::new("Подключения · необязательно").strong());
+        ui.label(egui::RichText::new(texts::GIT_WARNING).small());
         if s.git.as_ref().is_none_or(|g| g.code.is_empty()) {
             self.git_scrolled = false;
         }
         for (host, login) in shown {
             let signing_in = s.git.as_ref().filter(|g| g.host == host);
-            let card = egui::Frame::group(ui.style()).show(ui, |ui| {
+            let card = egui::Frame::group(ui.style()).fill(space::CARD).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(host.title()).strong());
@@ -329,8 +324,11 @@ impl App {
                         }
                         if login.is_some() {
                             if ui.button("Отключить").clicked() {
-                                let _ = gitconnect::forget(host);
-                                self.shared.lock().unwrap().git_result = None;
+                                let done = gitconnect::forget(host);
+                                self.shared.lock().unwrap().git_result = Some(match done {
+                                    Ok(()) => (host, format!("Доступ забыт. Полностью отозвать его можно в настройках {}.", host.title()), false),
+                                    Err(e) => (host, e.to_string(), true),
+                                });
                             }
                             if ui.add_enabled(s.busy.is_empty(), egui::Button::new("Сменить аккаунт")).on_hover_text(format!("Нынешний вход забудется сразу. {}", Self::other_account_hint(host))).clicked() && gitconnect::forget(host).is_ok() {
                                 self.start_git_connect(host);
@@ -410,14 +408,16 @@ impl App {
     }
 
     async fn finish_key(shared: &Arc<Mutex<Shared>>, ctx: &egui::Context, res: Result<String, String>) {
-        let outcome: Result<(String, bool), String> = async {
+        let outcome: Result<bool, String> = async {
             let key = res?;
             let info = openrouter::key_info(&openrouter::client(), &openrouter::upstream_base(), &key)
                 .await
                 .map_err(|_| "OpenRouter не принял ключ. Скопируйте его целиком и повторите.".to_string())?;
-            keystore::set_key(&key).map_err(|e| e.to_string())?;
-            let ok = launch::has_spend_cap(&info);
-            Ok((key, ok))
+            if !launch::has_spend_cap(&info) {
+                return Ok(false);
+            }
+            launch::accept_key(&key, &info).map_err(|e| e.to_string())?;
+            Ok(true)
         }
         .await;
         {
@@ -425,17 +425,16 @@ impl App {
             s.busy.clear();
             s.signin_url.clear();
             match outcome {
-                Ok((_, true)) => {
+                Ok(true) => {
                     s.note = texts::KEY_OK.into();
                     s.note_is_error = false;
                     s.key_present = true;
                     s.limit_ok = Some(true);
+                    s.halted = false;
                 }
-                Ok((_, false)) => {
-                    s.note = texts::KEY_NO_LIMIT.into();
+                Ok(false) => {
+                    s.note = texts::KEY_REJECTED.into();
                     s.note_is_error = true;
-                    s.key_present = true;
-                    s.limit_ok = Some(false);
                 }
                 Err(e) => {
                     s.note = texts::plain_error(&e);
@@ -535,9 +534,14 @@ impl eframe::App for App {
             self.start_launch("opencode");
         }
 
-        egui::Panel::left("nav").exact_size(230.0).show(ui, |ui| {
+        let nav = egui::Frame::side_top_panel(ui.style()).fill(space::DEEP);
+        egui::Panel::left("nav").exact_size(230.0).frame(nav).show(ui, |ui| {
+            space::starfield(ui.painter(), ui.clip_rect(), 1.0);
             ui.add_space(12.0);
-            ui.label(egui::RichText::new("Steam Workers").size(22.0).strong());
+            ui.horizontal(|ui| {
+                space::planet(ui);
+                ui.label(egui::RichText::new("Cosmo Coder").size(22.0).strong().color(space::TEXT));
+            });
             ui.add_space(12.0);
             for (p, label) in [(Page::Start, "Начало"), (Page::Code, "Программа для кода"), (Page::Status, "Состояние"), (Page::Expert, "Для опытных")] {
                 if ui.selectable_label(self.page == p, label).clicked() {
@@ -547,6 +551,7 @@ impl eframe::App for App {
         });
 
         egui::CentralPanel::default().show(ui, |ui| {
+            space::starfield(ui.painter(), ui.clip_rect(), 0.45);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.set_max_width(640.0);
                 match self.page {
@@ -617,8 +622,9 @@ impl App {
             }
             Setup::Halted => {
                 ui.colored_label(BAD, texts::STATUS_HALT);
-                if ui.button(texts::BTN_RETRY).clicked() {
-                    self.refresh();
+                // как на телефоне: новый вход — новый ключ, прежняя остановка уходит в историю
+                if primary_button(ui, s.busy.is_empty(), texts::BTN_SIGN_IN_AGAIN).clicked() {
+                    self.start_sign_in();
                 }
             }
             Setup::Ready => {
@@ -723,8 +729,8 @@ impl App {
 /// Открывает окно. Возвращает, когда окно закрыто.
 pub fn run(rt: tokio::runtime::Handle) -> anyhow::Result<()> {
     let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 560.0]).with_min_inner_size([720.0, 440.0]).with_title("Steam Workers"),
+        viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 560.0]).with_min_inner_size([720.0, 440.0]).with_title("Cosmo Coder"),
         ..Default::default()
     };
-    eframe::run_native("Steam Workers", opts, Box::new(move |cc| Ok(Box::new(App::new(cc, rt.clone()))))).map_err(|e| anyhow::anyhow!("не удалось открыть окно: {}", e))
+    eframe::run_native("Cosmo Coder", opts, Box::new(move |cc| Ok(Box::new(App::new(cc, rt.clone()))))).map_err(|e| anyhow::anyhow!("не удалось открыть окно: {}", e))
 }

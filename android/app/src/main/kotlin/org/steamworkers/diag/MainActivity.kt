@@ -18,6 +18,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import java.io.File
 
 /**
  * Главный экран: одна главная кнопка. Всё, что меняется, берётся из [Flows] и [EngineService] и перерисовывается в
@@ -44,6 +45,7 @@ class MainActivity : Activity() {
     private lateinit var preview: Button
     private lateinit var previewHint: TextView
     private lateinit var gitHeader: TextView
+    private lateinit var gitWarning: TextView
     private val gitRows = mutableMapOf<String, GitRow>()
     private val gitHosts = listOf("github" to "GitHub", "gitlab" to "GitLab")
     /** Служба, карточку кода которой уже прокрутили на глаза. */
@@ -54,7 +56,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val col = column(padding = 20)
-        col.addView(label("Steam Workers", 26f, bold = true))
+        col.addView(label("Cosmo Coder", 26f, bold = true))
         col.addView(label("Напишите словами, что нужно, и нейросеть напишет код прямо на телефоне. Нейросети бесплатные и меняются сами.", 15f, Palette.muted), row(top = 6))
 
         val card = column(padding = 14, fill = Palette.card)
@@ -89,7 +91,7 @@ class MainActivity : Activity() {
         col.addView(note, row(top = 10))
         col.addView(label("Всё, что вы пишете нейросети, уходит бесплатным сервисам, и они могут это хранить. Не вводите пароли, личные данные и чужие секреты.", 13f, Palette.quiet), row(top = 10))
 
-        preview = styledButton("Предпросмотр сайта", ButtonKind.OUTLINED) { startActivity(Intent(this, PreviewActivity::class.java)) }
+        preview = styledButton("Предпросмотр сайта", ButtonKind.OUTLINED) { PreviewActivity.open(this) }
         col.addView(preview, row(top = 20))
         previewHint = label("Сначала нажмите «Открыть OpenCode».", 13f, Palette.quiet)
         col.addView(previewHint, row(top = 4))
@@ -97,11 +99,13 @@ class MainActivity : Activity() {
 
         gitHeader = label("GitHub и GitLab · необязательно", 15f, bold = true)
         col.addView(gitHeader, row(top = 26))
+        gitWarning = label("Нейросеть на этом устройстве может прочитать этот доступ и менять любые ваши репозитории. Подключайте, только если готовы к этому.", 13f, Palette.light)
+        col.addView(gitWarning, row(top = 4))
         for ((host, title) in gitHosts) col.addView(gitRow(host, title), row(top = 8))
 
-        col.addView(styledButton("Для опытных: диагностика", ButtonKind.TEXT) { startActivity(Intent(this, DiagActivity::class.java)) }, row(top = 20))
+        col.addView(styledButton("Отправить журнал ошибок", ButtonKind.TEXT) { shareLog() }, row(top = 20))
 
-        val scroll = ScrollView(this).apply { setBackgroundColor(Palette.bg); addView(col) }
+        val scroll = ScrollView(this).apply { background = Starfield(resources.displayMetrics.density); addView(col) }
         setContentView(scroll)
         scroll.padForSystemBars()
 
@@ -116,6 +120,14 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
+    }
+
+    /** Что делала служба движка: чтобы человек мог переслать это вместе с жалобой. */
+    private fun shareLog() {
+        val engine = File(filesDir, "engine.log").takeIf { it.exists() }?.readText()?.takeLast(8_000) ?: ""
+        val version = packageManager.getPackageInfo(packageName, 0).versionName
+        val text = "Cosmo Coder $version, Android ${Build.VERSION.RELEASE}\n--- движок: ${EngineService.status}\n$engine"
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Отправить журнал"))
     }
 
     override fun onResume() {
@@ -319,6 +331,7 @@ class MainActivity : Activity() {
             }
         }
         gitHeader.visibility = shown(any)
+        gitWarning.visibility = shown(any)
     }
 
     private fun shown(yes: Boolean) = if (yes) View.VISIBLE else View.GONE

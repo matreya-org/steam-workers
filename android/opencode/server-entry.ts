@@ -6,7 +6,7 @@ import { ServerProcess } from "./server-process"
 NodeRuntime.runMain(
   ServerProcess.run({
     mode: "default",
-    hostname: process.env.SW_HOST ?? "127.0.0.1",
+    hostname: "127.0.0.1",
     port: process.env.SW_PORT ? Number(process.env.SW_PORT) : undefined,
   }),
 )

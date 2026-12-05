@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Проверка собранной программы: версия, воркер и MCP по stdio без сети, окно запускается и не падает.
+"""Проверка собранной программы без сети: версия и состояние без ключа, окно запускается и не падает.
 Запуск: python packaging/smoke_rust.py <консольная программа> [оконная программа]"""
-import json
 import os
 import shutil
 import subprocess
@@ -18,7 +17,7 @@ for _s in (sys.stdout, sys.stderr):
 exe = sys.argv[1]
 gui = sys.argv[2] if len(sys.argv) > 2 else None
 home = tempfile.mkdtemp(prefix="sw-smoke-")
-env = dict(os.environ, STEAMWORKERS_HOME=home, STEAMWORKERS_KEYSTORE="file", STEAMWORKERS_ANTIGRAVITY_CFG=os.path.join(home, "none.json"))
+env = dict(os.environ, STEAMWORKERS_HOME=home, STEAMWORKERS_KEYSTORE="file")
 fails = []
 
 
@@ -35,20 +34,8 @@ def run(args, **kw):
 try:
     r = run(["--version"])
     check(r.returncode == 0 and "steam-workers" in r.stdout, "--version", r.stdout + r.stderr)
-    r = run(["worker", "create", "smoke-w", "--role", "reader", "--target", "opencode"])
-    check(r.returncode == 0, "создание воркера", r.stdout + r.stderr)
-    r = run(["worker", "list"])
-    check("smoke-w" in r.stdout, "список воркеров", r.stdout + r.stderr)
-    msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}},
-            {"jsonrpc": "2.0", "method": "notifications/initialized"},
-            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
-    p = subprocess.run([exe, "mcp", "smoke-w"], env=env, input="\n".join(json.dumps(m) for m in msgs) + "\n", capture_output=True, text=True, encoding="utf-8", timeout=60)
-    lines = [json.loads(l) for l in p.stdout.splitlines() if l.strip()]
-    check(len(lines) == 2 and lines[0]["result"]["serverInfo"]["name"] == "worker-smoke-w" and lines[1]["result"]["tools"][0]["name"] == "ask_smoke_w", "MCP: initialize и tools/list по stdio", p.stdout + p.stderr)
     r = run(["status"])
     check("Ключ: нет" in r.stdout, "status без ключа", r.stdout + r.stderr)
-    r = run(["worker", "delete", "smoke-w"])
-    check(r.returncode == 0, "удаление воркера", r.stdout + r.stderr)
     if gui:
         g = subprocess.Popen([gui], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(6)

@@ -2,9 +2,11 @@ package org.steamworkers.diag
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
@@ -23,11 +25,19 @@ import android.widget.Toast
 class PreviewActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var address: EditText
+    /** Порт сервера рабочей папки. Экран живёт в своём процессе и состояния службы не видит: оно приходит с запуском. */
+    private var folderPort = 0
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val bg = Color.parseColor("#1B1B1B")
+        // свой процесс и свои cookie: чужая страница в предпросмотре не получает вход в OpenCode
+        if (Build.VERSION.SDK_INT >= 28 && !ownData) {
+            WebView.setDataDirectorySuffix("preview")
+            ownData = true
+        }
+        folderPort = intent.getIntExtra(PORT, 0)
+        val bg = Palette.bg
         window.statusBarColor = bg
         // тема окна светлая, а полоса сверху тёмная: значки в строке состояния должны остаться светлыми
         window.decorView.systemUiVisibility = window.decorView.systemUiVisibility and android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
@@ -41,7 +51,7 @@ class PreviewActivity : Activity() {
                 val u = request.url
                 if (u.host == "localhost") { view.loadUrl(u.buildUpon().encodedAuthority(authority(u)).build().toString()); return true }
                 if (u.host == "127.0.0.1") return false
-                try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: Throwable) {}
+                openOutside(this@PreviewActivity, request)
                 return true
             }
 
@@ -52,7 +62,7 @@ class PreviewActivity : Activity() {
 
         address = EditText(this).apply {
             setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor("#888888"))
+            setHintTextColor(Palette.quiet)
             hint = "порт или адрес на этом телефоне"
             textSize = 15f
             isSingleLine = true
@@ -79,10 +89,10 @@ class PreviewActivity : Activity() {
         setContentView(col)
         col.padForSystemBars(keyboard = true)
 
-        if (EngineService.running && EngineService.previewPort != 0) {
-            web.loadUrl("http://127.0.0.1:${EngineService.previewPort}/__open?t=${EngineService.previewToken}")
+        if (folderPort != 0) {
+            web.loadUrl(folderAddress(folderPort, intent.getStringExtra(TOKEN) ?: ""))
         } else {
-            web.loadData("<h3>OpenCode выключен</h3><p>Вернитесь назад и нажмите «Открыть OpenCode».</p>", "text/html; charset=utf-8", "utf-8")
+            web.loadDataWithBaseURL(null, "<body style='background:#0B0E1A;color:#F2F4FF'><h3>Предпросмотр сейчас недоступен</h3><p>Вернитесь назад и нажмите «Открыть OpenCode». Если он уже включён, выключите и включите снова.</p></body>", "text/html", "utf-8", null)
         }
     }
 
@@ -91,7 +101,7 @@ class PreviewActivity : Activity() {
     /** Путь внутри рабочей папки показываем коротко, без порта и ключа. */
     private fun shown(url: String): String {
         val u = Uri.parse(url)
-        return if (u.port == EngineService.previewPort) (u.encodedPath ?: "/") else url
+        return if (u.port == folderPort) (u.encodedPath ?: "/") else url
     }
 
     /** Принимает: номер порта ("3000"), путь рабочей папки ("/mysite/") или адрес вида http://127.0.0.1:3000/. */
@@ -100,7 +110,7 @@ class PreviewActivity : Activity() {
         val url = when {
             t.isEmpty() -> return
             t.all { it.isDigit() } -> "http://127.0.0.1:$t/"
-            t.startsWith("/") -> "http://127.0.0.1:${EngineService.previewPort}$t"
+            t.startsWith("/") -> "http://127.0.0.1:$folderPort$t"
             else -> {
                 val withScheme = if (t.contains("://")) t else "http://$t"
                 val u = Uri.parse(withScheme)
@@ -131,5 +141,23 @@ class PreviewActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (web.canGoBack()) web.goBack() else super.onBackPressed()
+    }
+
+    companion object {
+        private const val PORT = "port"
+        private const val TOKEN = "token"
+        private var ownData = false
+
+        private fun folderAddress(port: Int, token: String) = "http://127.0.0.1:$port/__open?t=$token"
+
+        /** На Android 8 отдельных cookie у второго окна не бывает: там предпросмотр открывает браузер телефона. */
+        fun open(c: Context) {
+            val port = if (EngineService.running) EngineService.previewPort else 0
+            if (Build.VERSION.SDK_INT < 28 && port != 0) {
+                Flows.openBrowser(c, folderAddress(port, EngineService.previewToken))
+                return
+            }
+            c.startActivity(Intent(c, PreviewActivity::class.java).putExtra(PORT, port).putExtra(TOKEN, EngineService.previewToken))
+        }
     }
 }

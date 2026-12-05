@@ -6,7 +6,17 @@ use std::time::Duration;
 pub const DEFAULT_BASE: &str = "https://openrouter.ai/api/v1";
 
 pub fn upstream_base() -> String {
-    std::env::var("STEAMWORKERS_UPSTREAM").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| DEFAULT_BASE.to_string())
+    local_override("STEAMWORKERS_UPSTREAM").unwrap_or_else(|| DEFAULT_BASE.to_string())
+}
+
+/// Подмена адреса сервиса нужна только проверкам, поэтому принимается лишь этот компьютер:
+/// иначе одна переменная окружения увела бы ключ или токен на чужой сайт.
+pub fn local_override(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| is_loopback_url(v))
+}
+
+pub fn is_loopback_url(value: &str) -> bool {
+    reqwest::Url::parse(value).is_ok_and(|u| u.scheme() == "http" && u.host_str() == Some("127.0.0.1") && u.username().is_empty() && u.password().is_none())
 }
 
 pub fn client() -> reqwest::Client {
@@ -76,11 +86,24 @@ pub async fn key_info(c: &reqwest::Client, base: &str, key: &str) -> anyhow::Res
     Ok(KeyInfo {
         label: d["label"].as_str().map(String::from),
         limit: d["limit"].as_f64(),
-        usage: d["usage"].as_f64().unwrap_or(0.0),
+        // без счётчика защита от трат слепа: молча считать расход нулевым нельзя
+        usage: d["usage"].as_f64().ok_or_else(|| network("OpenRouter не сообщил расход ключа. Повторите позже."))?,
         free_remaining: d["free_model_daily_requests"]["remaining"].as_u64(),
     })
 }
 
 pub async fn models(c: &reqwest::Client, base: &str, key: &str) -> anyhow::Result<Value> {
     get_json(c, &format!("{}/models", base), key).await
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_this_computer_may_replace_a_service_address() {
+        assert!(super::is_loopback_url("http://127.0.0.1:51000"));
+        assert!(super::is_loopback_url("http://127.0.0.1:51000/gh"));
+        for bad in ["https://evil.example", "http://127.0.0.1.evil.example/", "http://127.0.0.1@evil.example/", "http://evil.example/?x=http://127.0.0.1", "https://127.0.0.1:1", ""] {
+            assert!(!super::is_loopback_url(bad), "{}", bad);
+        }
+    }
 }

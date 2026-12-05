@@ -1,24 +1,22 @@
-#![allow(dead_code)]
 pub mod chain;
 pub mod errors;
 pub mod gitconnect;
 #[cfg(not(target_os = "android"))]
 pub mod gui;
-pub mod guards;
 pub mod keystore;
 pub mod launch;
-pub mod mcp;
 pub mod oauth;
 pub mod openrouter;
 pub mod paths;
+pub mod project;
 pub mod publish;
 pub mod ratelimit;
-pub mod research;
 pub mod router;
+#[cfg(not(target_os = "android"))]
+pub mod space;
 pub mod state;
 pub mod texts;
 pub mod uistate;
-pub mod workers;
 
 use clap::{Parser, Subcommand};
 use errors::SwError;
@@ -36,8 +34,8 @@ enum Cmd {
     Launch { target: String },
     /// Запустить только роутер (для проверки): печатает порт и токен и работает до Ctrl-C
     Router,
-    /// Проверка сети по шагам (адрес, соединение, HTTPS) с полной цепочкой причин ошибок
-    NetTest { #[arg(default_value = "openrouter.ai")] host: String },
+    /// Создать папку проекта внутри рабочей папки и напечатать её путь
+    NewProject { root: std::path::PathBuf, name: String },
     /// Войти через OpenRouter: печатает строку `AUTH_URL <адрес>` для браузера, ждёт ответа, сохраняет ключ и печатает `OK ...`
     SignIn,
     /// Состояние ключа, лимитов и цепочки моделей
@@ -46,16 +44,6 @@ enum Cmd {
     Chain,
     /// Сохранить ключ OpenRouter (читается со стандартного ввода)
     KeySet,
-    /// Задать вопрос воркеру-исследователю (без --worker: по памяти модели, без материалов)
-    Ask {
-        question: String,
-        #[arg(long)]
-        worker: Option<String>,
-        #[arg(long)]
-        cross: bool,
-    },
-    /// MCP-сервер воркера (его запускают программы для кода)
-    Mcp { name: String },
     /// Подключить GitHub или GitLab входом по коду: печатает `CODE <код>`, `OPEN <адрес>`, затем `OK login=...`
     Connect { host: String },
     /// Кто подключён: по строке на сайт, `ready=yes` если вход настроен в этой сборке
@@ -83,30 +71,6 @@ enum Cmd {
     /// Помощник git для паролей (его вызывает сам git)
     #[command(hide = true)]
     GitCredential { op: String },
-    /// Управление воркерами
-    Worker {
-        #[command(subcommand)]
-        cmd: WorkerCmd,
-    },
-}
-
-#[derive(Subcommand)]
-enum WorkerCmd {
-    /// Список воркеров
-    List,
-    /// Создать воркера: роль reader | critic | compare или свой текст
-    Create {
-        name: String,
-        #[arg(long, default_value = "reader")]
-        role: String,
-        /// куда подключить: opencode, claude, antigravity (можно несколько)
-        #[arg(long = "target")]
-        targets: Vec<String>,
-    },
-    /// Удалить воркера
-    Delete { name: String },
-    /// Переписать записи Antigravity под текущий путь программы
-    Repair,
 }
 
 async fn run(cli: Cli) -> anyhow::Result<()> {
@@ -117,42 +81,19 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Some(Cmd::Launch { target }) => launch::launch(&target).await,
         Some(Cmd::Router) => {
-            let (key, _) = launch::check_ready().await?;
-            let r = launch::start_router(key).await?;
+            let (key, info) = launch::check_ready().await?;
+            let store = state::Store::new(paths::state_file());
+            launch::note_usage(&store, &info)?;
+            let r = launch::start_router(key.clone()).await?;
             println!("{}", serde_json::json!({"port": r.port, "token": r.token}));
-            tokio::signal::ctrl_c().await?;
-            Ok(())
+            tokio::select! {
+                stopped = tokio::signal::ctrl_c() => Ok(stopped?),
+                halted = launch::watch_usage(&store, &key, info.usage) => Err(halted),
+            }
         }
-        Some(Cmd::NetTest { host }) => {
-            use std::net::ToSocketAddrs;
-            println!("1. поиск адреса {}:443", host);
-            let addrs: Vec<_> = match format!("{}:443", host).to_socket_addrs() {
-                Ok(a) => a.collect(),
-                Err(e) => {
-                    println!("   НЕТ: {}", e);
-                    return Ok(());
-                }
-            };
-            println!("   адреса: {:?}", addrs);
-            for a in addrs.iter().take(4) {
-                let t0 = std::time::Instant::now();
-                match std::net::TcpStream::connect_timeout(a, std::time::Duration::from_secs(6)) {
-                    Ok(_) => println!("2. соединение с {}: OK за {} мс", a, t0.elapsed().as_millis()),
-                    Err(e) => println!("2. соединение с {}: НЕТ: {}", a, e),
-                }
-            }
-            println!("3. HTTPS GET https://{}/api/v1/models", host);
-            match openrouter::client().get(format!("https://{}/api/v1/models", host)).send().await {
-                Ok(r) => println!("   OK: HTTP {}", r.status().as_u16()),
-                Err(e) => {
-                    println!("   НЕТ: {}", e);
-                    let mut s: Option<&dyn std::error::Error> = std::error::Error::source(&e);
-                    while let Some(x) = s {
-                        println!("   причина: {}", x);
-                        s = x.source();
-                    }
-                }
-            }
+        Some(Cmd::NewProject { root, name }) => {
+            let path = project::create(&root, &name).map_err(SwError::Refused)?;
+            println!("{}", path.display());
             Ok(())
         }
         Some(Cmd::SignIn) => {
@@ -171,14 +112,9 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             let key = keystore::clean_key(&raw).map_err(SwError::Refused)?;
             let info = openrouter::key_info(&openrouter::client(), &openrouter::upstream_base(), &key).await?;
             if !launch::has_spend_cap(&info) {
-                // не сохраняем вовсе: файл ключа читаем агентом, даже пока роутер работает со старым ключом
-                println!("NOLIMIT usage={}", info.usage);
-                return errors::refused(format!(
-                    "Ключ без лимита трат не выше ${} не сохранён. Войдите ещё раз и оставьте этот лимит на странице OpenRouter; лишний ключ можно удалить на openrouter.ai/settings/keys",
-                    launch::MAX_AGENT_KEY_LIMIT
-                ));
+                println!("NOLIMIT usage={}", info.usage); // строка для приложения на телефоне
             }
-            keystore::set_key(&key)?;
+            launch::accept_key(&key, &info)?;
             println!("OK limit={} usage={}", info.limit.unwrap_or_default(), info.usage);
             Ok(())
         }
@@ -202,15 +138,6 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             }
             Ok(())
         }
-        Some(Cmd::Ask { question, worker, cross }) => {
-            let (path, ok) = match worker {
-                Some(w) => workers::ask_worker(&w, &question, cross).await?,
-                None => research::ask(&research::Ctx::from_env()?, &question, &[], cross, None, None).await?,
-            };
-            println!("{}{}", if ok { "готово: " } else { "без ответа: " }, path.display());
-            Ok(())
-        }
-        Some(Cmd::Mcp { name }) => mcp::run(&name).await,
         Some(Cmd::Connect { host }) => {
             let host = gitconnect::Host::parse(&host)?;
             let login = gitconnect::connect(host, |code, url| {
@@ -255,36 +182,13 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             }
             Ok(())
         }
-        Some(Cmd::Worker { cmd }) => {
-            match cmd {
-                WorkerCmd::List => {
-                    for n in workers::list_workers() {
-                        let w = workers::load(&n)?;
-                        println!("{} · подключён: {}", n, if w.targets.is_empty() { "никуда".to_string() } else { w.targets.join(", ") });
-                    }
-                }
-                WorkerCmd::Create { name, role, targets } => {
-                    for note in workers::create_worker(&name, &workers::role_text(&role), &targets)? {
-                        println!("{}", note);
-                    }
-                    println!("Воркер {} создан. Материалы кладите в {}", name, workers::materials_dir(&name).display());
-                }
-                WorkerCmd::Delete { name } => println!("{}", workers::delete_worker(&name)?),
-                WorkerCmd::Repair => println!("переписаны записи Antigravity для воркеров: {}", workers::repair()?.join(", ")),
-            }
-            Ok(())
-        }
         Some(Cmd::KeySet) => {
             let mut line = String::new();
             std::io::stdin().read_line(&mut line)?;
             let key = keystore::clean_key(&line).map_err(SwError::Refused)?;
             let info = openrouter::key_info(&openrouter::client(), &openrouter::upstream_base(), &key).await.map_err(|_| SwError::Refused("OpenRouter не принял ключ. Скопируйте его целиком и повторите.".into()))?;
-            let where_ = keystore::set_key(&key)?;
+            let where_ = launch::accept_key(&key, &info)?;
             println!("Ключ принят и сохранён: {}.", where_);
-            match info.limit {
-                Some(l) if l <= launch::MAX_AGENT_KEY_LIMIT => println!("Лимит трат ${}: агенты можно запускать.", l),
-                _ => println!("Внимание: у ключа нет лимита трат не выше ${}. Агенты не запустятся, пока не создадите ключ с Credit limit 0.5.", launch::MAX_AGENT_KEY_LIMIT),
-            }
             Ok(())
         }
     }

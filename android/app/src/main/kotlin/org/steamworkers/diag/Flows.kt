@@ -144,8 +144,8 @@ object Flows {
 
     private fun keepAlive(c: Context, on: Boolean) {
         try {
-            if (on) c.startForegroundService(Intent(c, DiagService::class.java))
-            else c.startService(Intent(c, DiagService::class.java).setAction(DiagService.ACTION_STOP))
+            if (on) c.startForegroundService(Intent(c, KeepAliveService::class.java))
+            else c.startService(Intent(c, KeepAliveService::class.java).setAction(KeepAliveService.ACTION_STOP))
         } catch (_: Throwable) {}
     }
 }

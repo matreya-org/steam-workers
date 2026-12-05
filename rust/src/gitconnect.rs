@@ -6,7 +6,7 @@ use crate::{openrouter, paths};
 use serde_json::{json, Value};
 use std::time::Duration;
 
-/// Идентификаторы приложения Steam Workers на сайтах. Это не секреты. Если пусто, вход по кнопке скрыт.
+/// Идентификаторы приложения Cosmo Coder на сайтах. Это не секреты. Если пусто, вход по кнопке скрыт.
 const GITHUB_CLIENT_ID: &str = "Ov23lib72ryYmrXP8uUU";
 const GITLAB_CLIENT_ID: &str = "ebd041da4e83c5ef2d5aea50919ea04ceb71e8b1d7be243b8d40917990b44de9";
 
@@ -51,13 +51,13 @@ impl Host {
     /// Адрес сайта (вход и git по HTTPS).
     pub fn web(self) -> String {
         match self {
-            Host::GitHub => env_or("STEAMWORKERS_GITHUB_WEB", "https://github.com"),
-            Host::GitLab => env_or("STEAMWORKERS_GITLAB", "https://gitlab.com"),
+            Host::GitHub => crate::openrouter::local_override("STEAMWORKERS_GITHUB_WEB").unwrap_or_else(|| "https://github.com".into()),
+            Host::GitLab => crate::openrouter::local_override("STEAMWORKERS_GITLAB").unwrap_or_else(|| "https://gitlab.com".into()),
         }
     }
     pub fn api(self) -> String {
         match self {
-            Host::GitHub => env_or("STEAMWORKERS_GITHUB_API", "https://api.github.com"),
+            Host::GitHub => crate::openrouter::local_override("STEAMWORKERS_GITHUB_API").unwrap_or_else(|| "https://api.github.com".into()),
             Host::GitLab => format!("{}/api/v4", self.web()),
         }
     }

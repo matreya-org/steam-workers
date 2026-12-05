@@ -56,12 +56,27 @@ object Engine {
         return dir
     }
 
-    /** Подсказка для нейросети: что за среда, как показать сайт пользователю. Не перезаписываем, если файл уже есть (пользователь мог его править). */
+    /**
+     * Подсказка для нейросети: что за среда, как показать сайт пользователю. Лежит в общих настройках OpenCode, а не
+     * в рабочей папке: из папки отдельного проекта OpenCode выше своей папки не ищет. Файл наш, пишется заново;
+     * свои пожелания пользователь кладёт в AGENTS.md проекта.
+     */
     fun ensureAgentNotes(c: Context) {
-        val f = File(workspace(c), "AGENTS.md")
-        if (!f.exists()) f.writeText(AGENT_NOTES + GIT_NOTES)
-        // заметки прежней версии: дописываем только новый раздел, остальное пользователь мог править
-        else if (!f.readText().contains("sw publish")) f.appendText(GIT_NOTES)
+        val dir = File(ocHome(c), ".config/opencode").apply { mkdirs() }
+        val where = "\nThe workspace is `${workspace(c).path}`. Projects are folders inside it.\n"
+        File(dir, "AGENTS.md").writeText(AGENT_NOTES + where + GIT_NOTES)
+    }
+
+    /** Папку проекта создаёт программа роутера (там же проверка имени). Возвращает путь либо причину отказа. */
+    fun newProject(c: Context, name: String): Pair<String?, String?> = try {
+        val pb = ProcessBuilder("${c.applicationInfo.nativeLibraryDir}/$ROUTER", "new-project", workspace(c).path, "--", name)
+        pb.environment().putAll(routerEnv(c))
+        val p = pb.start()
+        val out = p.inputStream.bufferedReader().readText().trim()
+        val err = p.errorStream.bufferedReader().readText().trim()
+        if (p.waitFor() == 0 && out.isNotEmpty()) out to null else null to err.ifBlank { "Не удалось создать папку." }
+    } catch (e: Throwable) {
+        null to "${e.javaClass.simpleName}: ${e.message}"
     }
 
     private const val GIT_NOTES = """
@@ -74,12 +89,12 @@ A new repository is private. Use `--public` or `--existing` (write into a reposi
 
     private const val AGENT_NOTES = """# Where you are running
 
-You run inside the Steam Workers app on an Android phone, with the free-model router. There is no desktop.
+You run inside the Cosmo Coder app on an Android phone, with the free-model router. There is no desktop.
 Tools: the shell has `bun` and `bunx` (a JavaScript runtime and package manager). There is no node, git, python or compiler.
 
 ## Websites (best use of this app)
-- Put each site in its own subfolder of this directory, for example `mysite/index.html`. Plain HTML, CSS and JavaScript work best; `bun install` works for packages.
-- The user taps «Предпросмотр» (Preview) in the app and sees this directory in a browser window. Tell them the folder to open, for example `/mysite/`.
+- Keep a site inside the current project folder, for example `index.html` there (or a subfolder). Plain HTML, CSS and JavaScript work best; `bun install` works for packages.
+- The user taps «Меню» → «Предпросмотр сайта» and sees the whole workspace in a browser window. Tell them the path from the workspace, for example `/myproject/`.
 - Need a server (an API, hot reload)? Start it with `bun` on a port above 3000 bound to 127.0.0.1, run it in the background, and tell the user to type the port number in the address bar of the preview.
 
 ## Android apps
@@ -98,7 +113,7 @@ Keep answers short and use the language of the user.
         .put("small_model", "steamworkers/free-auto")
         .put("enabled_providers", JSONArray().put("steamworkers").put("opencode"))
         .put("providers", JSONObject().put("steamworkers", JSONObject()
-            .put("name", "Steam Workers")
+            .put("name", "Cosmo Coder")
             .put("package", "@ai-sdk/openai-compatible")
             .put("settings", JSONObject().put("baseURL", "http://127.0.0.1:$port/v1").put("apiKey", token))
             .put("models", JSONObject().put("free-auto", JSONObject().put("name", "Free (auto)")))))

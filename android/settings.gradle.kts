@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "steamworkers-diag"
+rootProject.name = "cosmo-coder"
 include(":app")

@@ -42,12 +42,12 @@ pub fn auth_url(base: &str, callback: &str, challenge: &str, limit: f64, label: 
 pub fn parse_code(request: &str) -> Option<String> {
     let line = request.lines().next()?;
     let path = line.split_whitespace().nth(1)?;
-    let query = path.split_once('?')?.1;
+    let query = path.strip_prefix("/callback?")?;
     query.split('&').find_map(|kv| kv.strip_prefix("code=")).filter(|c| !c.is_empty()).map(String::from)
 }
 
-const DONE_HTML: &str = "<!doctype html><meta charset=utf-8><title>Steam Workers</title><body style='font-family:system-ui;text-align:center;margin-top:20vh'>\
-<h2>Готово!</h2><p>Можно закрыть эту вкладку и вернуться в программу Steam Workers.</p></body>";
+const DONE_HTML: &str = "<!doctype html><meta charset=utf-8><title>Cosmo Coder</title><body style='font-family:system-ui;text-align:center;margin:0;padding-top:20vh;min-height:80vh;background:#0b0e1a;color:#f2f4ff'>\
+<h2>Готово!</h2><p>Можно закрыть эту вкладку и вернуться в программу Cosmo Coder.</p></body>";
 
 /// Ждёт код на локальном порту (блокирующе, с общим сроком) и возвращает его.
 fn wait_for_code(listener: TcpListener, total: Duration, cancel: Arc<AtomicBool>) -> anyhow::Result<String> {
@@ -88,7 +88,7 @@ pub async fn sign_in(open: impl FnOnce(String) + Send, api_base: &str, auth_base
     let port = listener.local_addr()?.port();
     let pkce = new_pkce();
     let callback = format!("http://localhost:{}/callback", port);
-    open(auth_url(auth_base, &callback, &pkce.challenge, limit, "Steam Workers"));
+    open(auth_url(auth_base, &callback, &pkce.challenge, limit, "Cosmo Coder"));
     let code = tokio::task::spawn_blocking(move || wait_for_code(listener, total, cancel)).await??;
     let c = crate::openrouter::client();
     // код действует 10 минут и расходуется только при успешном обмене: временный сбой сети можно повторить
@@ -138,11 +138,13 @@ mod tests {
 
     #[test]
     fn url_and_code_parsing() {
-        let u = auth_url(AUTH_URL, "http://localhost:51423/callback", "CH", 0.5, "Steam Workers");
-        assert!(u.contains("callback_url=http%3A%2F%2Flocalhost%3A51423%2Fcallback") && u.contains("limit=0.5") && u.contains("key_label=Steam%20Workers") && u.contains("code_challenge_method=S256"));
+        let u = auth_url(AUTH_URL, "http://localhost:51423/callback", "CH", 0.5, "Cosmo Coder");
+        assert!(u.contains("callback_url=http%3A%2F%2Flocalhost%3A51423%2Fcallback") && u.contains("limit=0.5") && u.contains("key_label=Cosmo%20Coder") && u.contains("code_challenge_method=S256"));
         assert_eq!(parse_code("GET /callback?code=abc123 HTTP/1.1\r\nHost: x\r\n"), Some("abc123".into()));
         assert_eq!(parse_code("GET /callback HTTP/1.1"), None);
         assert_eq!(parse_code("GET /callback?error=denied HTTP/1.1"), None);
+        assert_eq!(parse_code("GET /?code=abc HTTP/1.1"), None, "код принимается только по адресу возврата");
+        assert_eq!(parse_code("GET /callbackx?code=abc HTTP/1.1"), None);
     }
 
     #[test]

@@ -15,6 +15,14 @@ const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">
 const hidden = (name) => name.startsWith(".");
 const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 
+// Настоящий путь файла после всех ссылок: внутри рабочей папки и не скрытый — иначе null.
+function inside(file) {
+  const full = fs.realpathSync(file);
+  if (full === root) return full;
+  if (!full.startsWith(root + path.sep) || path.relative(root, full).split(path.sep).some(hidden)) return null;
+  return full;
+}
+
 function listing(urlPath, dir) {
   const names = fs.readdirSync(dir).filter((n) => !hidden(n)).sort();
   const base = urlPath.endsWith("/") ? urlPath : urlPath + "/";
@@ -44,16 +52,19 @@ Bun.serve({
 
     let rel;
     try { rel = decodeURIComponent(url.pathname); } catch { return new Response("Bad request", { status: 400 }); }
-    if (rel.split("/").some((s) => s === ".." || hidden(s) && s !== "")) return new Response("Not found", { status: 404 });
+    if (rel.includes("\\") || rel.split("/").some((s) => s === ".." || hidden(s) && s !== "")) return new Response("Not found", { status: 404 });
     let full;
-    try { full = fs.realpathSync(path.join(root, rel)); } catch { return new Response("Не найдено: " + rel, { status: 404, headers }); }
-    if (full !== root && !full.startsWith(root + path.sep)) return new Response("Forbidden", { status: 403 });
+    try { full = inside(path.join(root, rel)); } catch { return new Response("Не найдено: " + rel, { status: 404, headers }); }
+    if (!full) return new Response("Forbidden", { status: 403 });
 
     const st = fs.statSync(full);
     if (st.isDirectory()) {
       if (!rel.endsWith("/")) return new Response(null, { status: 302, headers: { Location: url.pathname + "/" + url.search } });
       const index = path.join(full, "index.html");
-      if (fs.existsSync(index)) return new Response(Bun.file(index), { headers });
+      if (fs.existsSync(index)) {
+        const page = inside(index);
+        return page ? new Response(Bun.file(page), { headers }) : new Response("Forbidden", { status: 403 });
+      }
       return new Response(listing(rel, full), { headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
     }
     return new Response(Bun.file(full), { headers });

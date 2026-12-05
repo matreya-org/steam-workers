@@ -47,6 +47,12 @@ pub fn ensure() -> std::io::Result<()> {
     for d in [data_dir(), agent_home(), sandbox_dir(), oc_config(), oc_data(), cc_config()] {
         std::fs::create_dir_all(d)?;
     }
+    // внутри ключ, токены и пароль локального роутера
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(data_dir(), std::fs::Permissions::from_mode(0o700))?;
+    }
     Ok(())
 }
 
@@ -54,12 +60,3 @@ pub fn settings_file() -> PathBuf {
     data_dir().join("gui-settings.json")
 }
 
-pub fn workers_dir() -> PathBuf {
-    data_dir().join("workers")
-}
-pub fn public_dir() -> PathBuf {
-    data_dir().join("public_materials")
-}
-pub fn reports_dir() -> PathBuf {
-    data_dir().join("reports")
-}

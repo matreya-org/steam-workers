@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
-        android:label="Steam Workers"
+        android:label="Cosmo Coder"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:extractNativeLibs="true"
@@ -27,15 +27,8 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".DiagActivity"
-            android:exported="false"
-            android:label="Диагностика"
-            android:theme="@style/SW.Dark"
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity android:name=".WebActivity" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|fontScale|density" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".PreviewActivity" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|fontScale|density" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".WebActivity" android:theme="@style/SW.Dark" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|fontScale|density" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".PreviewActivity" android:process=":preview" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|fontScale|density" android:exported="false" android:windowSoftInputMode="adjustResize" />
 
         <service
             android:name=".EngineService"
@@ -47,12 +40,12 @@
         </service>
 
         <service
-            android:name=".DiagService"
+            android:name=".KeepAliveService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="local_loopback_router" />
+                android:value="keeps_network_during_sign_in" />
         </service>
     </application>
 </manifest>

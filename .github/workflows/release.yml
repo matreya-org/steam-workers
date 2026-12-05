@@ -30,7 +30,7 @@ jobs:
           sudo apt-get install -y libdbus-1-dev pkg-config xvfb libgl1-mesa-dri libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
       - name: Build and package
         run: python packaging/package_rust.py
-      - name: Smoke test (version, worker, MCP over stdio)
+      - name: Smoke test (version, status)
         shell: bash
         run: python packaging/smoke_rust.py "$(cat release/EXE_PATH.txt)"
       - name: Smoke test the window starts (does not block the build)
@@ -49,7 +49,7 @@ jobs:
         with:
           name: steam-workers-${{ matrix.os }}
           path: |
-            release/steam-workers-*
+            release/cosmo-coder-*
           if-no-files-found: error
 
   release:
@@ -69,14 +69,14 @@ jobs:
           merge-multiple: true
       - name: Checksums
         working-directory: release
-        run: sha256sum steam-workers-* > SHA256SUMS && cat SHA256SUMS
+        run: sha256sum cosmo-coder-* > SHA256SUMS && cat SHA256SUMS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: "release/steam-workers-*"
+          subject-path: "release/cosmo-coder-*"
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release/steam-workers-* release/SHA256SUMS --draft --repo "$GITHUB_REPOSITORY" \
-            --title "Steam Workers $GITHUB_REF_NAME (unsigned preview)" \
+          gh release create "$GITHUB_REF_NAME" release/cosmo-coder-* release/SHA256SUMS --draft --repo "$GITHUB_REPOSITORY" \
+            --title "Cosmo Coder $GITHUB_REF_NAME (unsigned preview)" \
             --notes "Unsigned preview builds (Rust rewrite). macOS and Windows will warn on first start; see the site for how to open them. Verify with SHA256SUMS or gh attestation verify."

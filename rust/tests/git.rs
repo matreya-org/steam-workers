@@ -459,3 +459,76 @@ fn commit_signature_follows_the_connected_account() {
     write_git_identity(&f, Host::GitLab, "third", Some(3)).unwrap();
     assert_eq!(std::fs::read_to_string(&f).unwrap(), "[user]\n\tname = Mine\n", "подпись пользователя не трогаем");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn publish_refuses_folders_holding_our_data_the_home_or_keys() {
+    let (port, s) = site(false).await;
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("user/data");
+    std::fs::create_dir_all(&data).unwrap();
+    run(&data, port, &["connect", "github"], "").await;
+    for (name, file) in [("user/page.html", "x"), ("user/data/agent/home/note.txt", "x"), ("user/.ssh/config", "x"), ("user/data/agent/sandbox/site/index.html", "x")] {
+        let f = root.path().join(name);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, file).unwrap();
+    }
+    // всё, внутри чего лежат наши данные, сами данные вне рабочей папки и папки ключей
+    for refused in ["", "user", "user/data", "user/data/agent/home", "user/.ssh"] {
+        let o = run(&data, port, &["publish", root.path().join(refused).to_str().unwrap(), "--name", "x"], "").await;
+        assert_eq!(o.status.code(), Some(2), "«{refused}»: {}", text(&o));
+    }
+    assert!(s.calls("POST /gh").is_empty(), "ничего не отправлено");
+    // домашняя папка запрещена, даже если данные программы лежат в другом месте
+    let house = root.path().join("house");
+    std::fs::create_dir_all(&house).unwrap();
+    std::fs::write(house.join("a.txt"), "x").unwrap();
+    let mut c = cmd(&data, port);
+    c.env("HOME", &house).env("USERPROFILE", &house).args(["publish", house.to_str().unwrap(), "--name", "x"]);
+    let o = tokio::task::spawn_blocking(move || c.output().unwrap()).await.unwrap();
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    let o = run(&data, port, &["publish", data.join("agent/sandbox/site").to_str().unwrap()], "").await;
+    assert!(o.status.success(), "{}", text(&o));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_of_other_services_are_not_uploaded() {
+    let (port, s) = site(false).await;
+    let (home, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    // ключи собираются из частей, чтобы сам репозиторий не выглядел утечкой
+    let keys = [
+        format!("sk-proj-{}", "a1_-".repeat(12)),
+        format!("sk-ant-api03-{}", "a1".repeat(24)),
+        format!("sk-{}", "a1".repeat(24)),
+        format!("AIza{}", "b".repeat(35)),
+        format!("AKIA{}", "ABCD".repeat(4)),
+        format!("sk_live_{}", "c".repeat(24)),
+        format!("xoxb-{}-{}", "1".repeat(12), "d".repeat(24)),
+        format!("123456789:AA{}", "e".repeat(33)),
+        format!("hf_{}", "f".repeat(34)),
+        format!("nvapi-{}", "g".repeat(48)),
+    ];
+    let named: Vec<(String, String)> = keys.iter().enumerate().map(|(i, k)| (format!("k{i}.js"), format!("const k = \"{k}\";"))).collect();
+    let mut files: Vec<(&str, &[u8])> = named.iter().map(|(n, b)| (n.as_str(), b.as_bytes())).collect();
+    files.extend_from_slice(&[
+        (".dev.vars", b"x".as_slice()), (".streamlit/secrets.toml", b"x"), (".aws/credentials", b"x"), (".ssh/config", b"x"), ("keystore.properties", b"x"),
+        // похожее на ключ, но не ключ
+        ("spin.css", b".sk-fading-circle-dot-container-with-a-long-name{}"), ("time.txt", b"at 123456789:30 today"),
+    ]);
+    let o = publish_files(port, home.path(), root.path(), "site", &files, &[]).await;
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(sent_paths(&s), ["spin.css", "time.txt"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn consent_for_a_closed_repository_does_not_cover_it_once_it_is_open() {
+    let (port, s) = site(true).await;
+    let (home, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let folder = root.path().join("site");
+    std::fs::create_dir_all(&folder).unwrap();
+    // так запомнилось, пока репозиторий был закрытым; сейчас он открытый
+    let key = folder.canonicalize().unwrap().display().to_string();
+    std::fs::write(home.path().join("published.json"), serde_json::json!({key: ["github:octo/site:closed", "github:octo/site"]}).to_string()).unwrap();
+    let o = publish_files(port, home.path(), root.path(), "site", &[("a.txt", b"a")], &[]).await;
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert!(s.calls("POST /gh").is_empty() && s.calls("PATCH").is_empty());
+}

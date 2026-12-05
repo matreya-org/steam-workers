@@ -8,7 +8,7 @@ use crate::state::{iso_utc, now_secs, Store};
 use axum::{
     body::{Body, Bytes},
     extract::State,
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue},
     response::Response,
     routing::{get, post},
     Router,
@@ -202,8 +202,21 @@ fn rebuild(kind: Kind, body: &Map<String, Value>, model: &str) -> Value {
             }
         }
     }
+    // приложенный файл OpenRouter без указания разбирает платным распознаванием, даже у бесплатной модели
+    if out.get("messages").is_some_and(has_file) {
+        out.insert("plugins".into(), json!([{"id": "file-parser", "pdf": {"engine": "cloudflare-ai"}}]));
+    }
     out.insert("model".into(), Value::String(model.to_string()));
     Value::Object(out)
+}
+
+/// Есть ли где-то в сообщениях вложенный файл (в том числе внутри ответа инструмента).
+fn has_file(v: &Value) -> bool {
+    match v {
+        Value::Array(a) => a.iter().any(has_file),
+        Value::Object(o) => matches!(o.get("type").and_then(Value::as_str), Some("file" | "input_file" | "document")) || o.values().any(has_file),
+        _ => false,
+    }
 }
 
 async fn quota(s: &Arc<Inner>) -> Option<u64> {
@@ -383,7 +396,7 @@ async fn handle(s: Arc<Inner>, h: HeaderMap, body: Bytes, kind: Kind) -> Respons
         }
         let up_body = rebuild(kind, &obj, &model);
         let t0 = Instant::now();
-        let mut req = s.client.post(&url).bearer_auth(&s.cfg.key).header("X-Title", "Steam Workers").json(&up_body);
+        let mut req = s.client.post(&url).bearer_auth(&s.cfg.key).header("X-Title", "Cosmo Coder").json(&up_body);
         if kind == Kind::Anthropic {
             let ver = h.get("anthropic-version").and_then(|v| v.to_str().ok()).unwrap_or("2023-06-01").to_string();
             req = req.header("anthropic-version", ver);
@@ -478,7 +491,6 @@ async fn handle(s: Arc<Inner>, h: HeaderMap, body: Bytes, kind: Kind) -> Respons
             return b.body(Body::from(bytes)).unwrap();
         }
     }
-    let _ = StatusCode::BAD_GATEWAY;
     error_resp(kind, 502, &format!("Все бесплатные модели сейчас недоступны ({}). Подождите минуту и повторите.", last_reason))
 }
 
@@ -814,6 +826,27 @@ mod tests {
         assert_eq!(v["model"], "a:free");
         for k in ["plugins", "models", "provider", "transforms"] {
             assert!(v.get(k).is_none(), "{} должно быть вырезано", k);
+        }
+    }
+
+    // без своего выбора OpenRouter разбирает PDF платным распознаванием даже у бесплатной модели
+    #[tokio::test]
+    async fn attached_files_are_parsed_by_the_free_engine_only() {
+        let e = setup(vec![], vec!["a:free"]).await;
+        let c = reqwest::Client::new();
+        let paid = json!([{"id": "file-parser", "pdf": {"engine": "mistral-ocr"}}, {"id": "web"}]);
+        let chat = json!({"model": "free-auto", "stream": false, "plugins": paid, "messages": [{"role": "user", "content": [
+            {"type": "text", "text": "x"}, {"type": "file", "file": {"filename": "a.pdf", "file_data": "data:application/pdf;base64,AA=="}}]}]});
+        let anthropic = json!({"model": "free-auto", "max_tokens": 10, "stream": false, "plugins": paid, "messages": [{"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t", "content": [{"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "AA=="}}]}]}]});
+        for (path, body) in [("chat/completions", chat), ("messages", anthropic)] {
+            let r = c.post(format!("http://127.0.0.1:{}/v1/{}", e.port, path)).bearer_auth(&e.token).json(&body).send().await.unwrap();
+            assert_eq!(r.status().as_u16(), 200, "{path}");
+        }
+        let seen = e.fake.seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        for (path, v) in seen.iter() {
+            assert_eq!(v["plugins"], json!([{"id": "file-parser", "pdf": {"engine": "cloudflare-ai"}}]), "{path}");
         }
     }
 

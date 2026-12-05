@@ -1,4 +1,4 @@
-//! `state.json`: тот же формат, что у Python-версии. Запись под блокировкой файла, неизвестные поля сохраняются, повреждённый файл откладывается в `.bad`.
+//! `state.json`: тот же формат, что у Python-версии. Запись под блокировкой файла, неизвестные поля сохраняются, копия повреждённого файла кладётся в `.bad`, а работа остаётся остановленной.
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -69,11 +69,13 @@ impl Store {
             Ok(t) => match serde_json::from_str::<State>(&t) {
                 Ok(s) => s,
                 Err(_) => {
-                    let _ = std::fs::rename(path, path.with_extension("json.bad"));
-                    State::default()
+                    // что было в файле, неизвестно — возможно, остановка: держим её до нового входа
+                    let _ = std::fs::copy(path, path.with_extension("json.bad"));
+                    State { halt: true, ..State::default() }
                 }
             },
-            Err(_) => State::default(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
+            Err(_) => State { halt: true, ..State::default() },
         }
     }
 
@@ -136,5 +138,19 @@ mod tests {
         let s = Store::new(&p).load();
         assert_eq!(s.count, 0);
         assert!(dir.path().join("state.json.bad").exists());
+    }
+
+    #[test]
+    fn damaged_state_keeps_the_agents_stopped_until_a_new_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        std::fs::write(&path, "").unwrap();
+        let store = Store::new(&path);
+        assert!(store.load().halt, "пустой файл после сбоя не должен снимать остановку");
+        assert!(store.load().halt, "и при втором чтении тоже");
+        store.update(|s| s.count += 1).unwrap();
+        assert!(store.load().halt);
+        store.update(|s| s.halt = false).unwrap();
+        assert!(!store.load().halt);
     }
 }

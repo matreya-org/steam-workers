@@ -27,15 +27,20 @@ jobs:
         run: |
           git clone --depth 1 --branch v2.4.3 https://github.com/anomalyco/opencode.git oc
           cd oc && git log -1 --format='%H %cd'
+          # метку можно передвинуть: сверяем сам коммит
+          test "$(git rev-parse HEAD)" = 4e517ca4987fd57daffef1b47dd16c31c165b114
           bun install 2>&1 | tail -3
       - name: Bundle the server with our entry point and the web UI
         run: |
           set -eu
           cp android/opencode/server-entry.ts oc/packages/cli/src/steamworkers-entry.ts
           cp android/opencode/bundle.ts oc/packages/cli/script/steamworkers-bundle.ts
+          # наши цвета: ещё один файл рядом с темами OpenCode (его код не меняется), веб-интерфейс подхватывает его сам
+          cp rust/assets/cosmo-coder-theme.json oc/packages/ui/src/theme/themes/cosmo-coder.json
           cd oc/packages/cli
           SW_OUT="$GITHUB_WORKSPACE/ocout" bun run script/steamworkers-bundle.ts 2>&1 | tail -5
           ls -la "$GITHUB_WORKSPACE/ocout"
+          grep -rqF "Cosmo Coder" "$GITHUB_WORKSPACE/oc/packages/app/dist" || { echo "theme is missing from the web UI"; exit 1; }
       - name: Smoke test the bundle on Linux x64
         run: |
           set -u
@@ -43,11 +48,15 @@ jobs:
           export OPENCODE_PASSWORD=probe-pass OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_FILEWATCHER_DISABLE=1 OPENCODE_DISABLE_FFF=1 SW_PORT=4098
           # настройки того же вида, что собирает Engine.kt: роутер, бесплатные модели OpenCode и фильтр-плагин
           mkdir -p $RUNNER_TEMP/allow; cp rust/assets/free-allowlist.js $RUNNER_TEMP/allow/index.js
-          export OPENCODE_CONFIG_CONTENT='{"model":"steamworkers/free-auto","small_model":"steamworkers/free-auto","enabled_providers":["steamworkers","opencode"],"providers":{"steamworkers":{"name":"Steam Workers","package":"@ai-sdk/openai-compatible","settings":{"baseURL":"http://127.0.0.1:9/v1","apiKey":"x"},"models":{"free-auto":{"name":"Free (auto)"}}}},"policies":[{"action":"integration.connect","resource":"*","effect":"deny"},{"action":"integration.use","resource":"opencode#*","effect":"deny"}],"plugins":["'"$RUNNER_TEMP"'/allow"]}'
+          export OPENCODE_CONFIG_CONTENT='{"model":"steamworkers/free-auto","small_model":"steamworkers/free-auto","enabled_providers":["steamworkers","opencode"],"providers":{"steamworkers":{"name":"Cosmo Coder","package":"@ai-sdk/openai-compatible","settings":{"baseURL":"http://127.0.0.1:9/v1","apiKey":"x"},"models":{"free-auto":{"name":"Free (auto)"}}}},"policies":[{"action":"integration.connect","resource":"*","effect":"deny"},{"action":"integration.use","resource":"opencode#*","effect":"deny"}],"plugins":["'"$RUNNER_TEMP"'/allow"]}'
           (timeout 90 bun ocout/steamworkers-entry.js > $RUNNER_TEMP/b.log 2>&1 &)
           sleep 15
           for p in / /openapi.json; do printf "%s -> " "$p"; curl -s -o /dev/null -w "%{http_code} %{size_download}\n" --max-time 8 -u opencode:probe-pass "http://127.0.0.1:4098$p"; done
           curl -s -o /dev/null -w "%{http_code}" --max-time 8 http://127.0.0.1:4098/ | grep -q 200
+          # на эти две вещи опирается приложение: строка о занятом порте и сессия в новой папке проекта
+          grep -q "server listening on http://127.0.0.1:4098" $RUNNER_TEMP/b.log
+          mkdir -p "$RUNNER_TEMP/new project"
+          curl -s --max-time 8 -u opencode:probe-pass -H "Content-Type: application/json" -d "{\"location\":{\"directory\":\"$RUNNER_TEMP/new project\"}}" http://127.0.0.1:4098/api/session | grep -q '"id":"ses_'
           # Список моделей: свой роутер на месте, из OpenCode видны только разрешённые (список загружается не сразу)
           cat > $RUNNER_TEMP/models.py <<'PY'
           import json, sys
@@ -65,6 +74,8 @@ jobs:
             sleep 4
           done
           test -n "$ok" || { tail -20 $RUNNER_TEMP/b.log; exit 1; }
+      - name: Preview server does not follow links out of the workspace
+        run: node android/opencode/preview-server.test.js
       - name: Smoke test the site preview server
         run: |
           set -eu
@@ -105,15 +116,7 @@ jobs:
       - name: Rust target and cargo-ndk
         run: |
           rustup target add aarch64-linux-android
-          cargo install cargo-ndk --locked
-      - name: Native diagnostic library and probe executable (16 KB page alignment)
-        working-directory: android/rust
-        env:
-          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
-        run: |
-          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release --locked
-          cp target/aarch64-linux-android/release/execprobe ../app/src/main/jniLibs/arm64-v8a/libexecprobe.so
+          cargo install cargo-ndk --version 4.1.2 --locked
       - name: Router program for Android (the desktop crate without the window)
         working-directory: rust
         env:
@@ -121,6 +124,7 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           cargo ndk -t arm64-v8a build --release --locked --bin steam-workers
+          mkdir -p ../android/app/src/main/jniLibs/arm64-v8a
           cp target/aarch64-linux-android/release/steam-workers ../android/app/src/main/jniLibs/arm64-v8a/libswrouter.so
           readelf -h ../android/app/src/main/jniLibs/arm64-v8a/libswrouter.so | grep -E "Type|Machine"
           ls -la ../android/app/src/main/jniLibs/arm64-v8a/
@@ -130,8 +134,8 @@ jobs:
           V=bun-v1.4.5
           mkdir -p bunpkg && cd bunpkg
           curl -fsSL -O "https://github.com/oven-sh/bun/releases/download/$V/bun-linux-aarch64-android.zip"
-          curl -fsSL -O "https://github.com/oven-sh/bun/releases/download/$V/SHASUMS256.txt"
-          grep " bun-linux-aarch64-android.zip$" SHASUMS256.txt | sha256sum -c -
+          # сумма записана здесь: файл сумм из того же выпуска подменили бы вместе с архивом
+          echo "587471d26c8cc685debc5655cd5bf6d95d052a3b4a4956bdc922f8c6f1779396  bun-linux-aarch64-android.zip" | sha256sum -c -
           unzip -q bun-linux-aarch64-android.zip
           cp bun-linux-aarch64-android/bun ../android/app/src/main/jniLibs/arm64-v8a/libbun.so
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -182,8 +186,8 @@ jobs:
           APK=$(ls android/app/build/outputs/apk/release/*.apk | head -1)
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           mkdir -p out
-          cp "$APK" "out/steam-workers-android-$SW_VERSION_NAME.apk"
-          APK="out/steam-workers-android-$SW_VERSION_NAME.apk"
+          cp "$APK" "out/cosmo-coder-android-$SW_VERSION_NAME.apk"
+          APK="out/cosmo-coder-android-$SW_VERSION_NAME.apk"
           {
             echo "== aapt2 badging"; "$BT/aapt2" dump badging "$APK" | grep -E "^package|targetSdk|uses-permission|native-code|application-label:"
             echo "== apksigner"; "$BT/apksigner" verify --verbose --print-certs "$APK" | head -20
@@ -227,21 +231,21 @@ jobs:
         working-directory: release
         run: |
           rm -f report.txt
-          sha256sum steam-workers-android-*.apk > SHA256SUMS && cat SHA256SUMS
+          sha256sum cosmo-coder-android-*.apk > SHA256SUMS && cat SHA256SUMS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: "release/steam-workers-android-*.apk"
+          subject-path: "release/cosmo-coder-android-*.apk"
       - name: Create draft pre-release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<'EOF'
-          Preview of Steam Workers for Android (arm64, Android 8+). OpenCode and the free-model router run entirely on the phone. Not from Google Play: install by hand (allow installing from this source, or use `adb install`).
+          Preview of Cosmo Coder for Android (arm64, Android 8+). OpenCode and the free-model router run entirely on the phone. Not from Google Play: install by hand (allow installing from this source, or use `adb install`).
 
           Signing certificate SHA-256: `0B:A8:52:E9:E8:67:EF:A4:9B:E9:68:03:C7:7F:38:03:35:D8:E8:14:34:37:B0:0E:DC:DA:DC:FA:62:A9:69:4B`
           Check with `apksigner verify --print-certs`, plus SHA256SUMS or `gh attestation verify`. The same key signs every update, so later versions install over this one and keep your data.
 
           Inside: OpenCode v2.4.3 (MIT) and the official Bun 1.4.5 (MIT), unmodified. Free models may log prompts at the provider. The sign-in key is limited to $0.5. No payments, no tracking.
           EOF
-          gh release create "$GITHUB_REF_NAME" release/steam-workers-android-*.apk release/SHA256SUMS --draft --prerelease --repo "$GITHUB_REPOSITORY" \
-            --title "Steam Workers for Android ${GITHUB_REF_NAME#android-v} (preview)" --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" release/cosmo-coder-android-*.apk release/SHA256SUMS --draft --prerelease --repo "$GITHUB_REPOSITORY" \
+            --title "Cosmo Coder for Android ${GITHUB_REF_NAME#android-v} (preview)" --notes-file notes.md

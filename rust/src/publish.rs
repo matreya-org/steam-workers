@@ -123,15 +123,39 @@ fn secret_name(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.starts_with(".env.") && !n.ends_with(".example")
         || [".env", ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"].iter().any(|e| n.ends_with(e))
-        || [".envrc", ".git-credentials", ".npmrc", ".netrc", ".pypirc", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials.json", "git-tokens.json"].contains(&n.as_str())
+        || [".envrc", ".git-credentials", ".npmrc", ".netrc", ".pypirc", ".dev.vars", "secrets.toml", "secrets.json", "secrets.yaml", "secrets.yml", "keystore.properties", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials.json", "git-tokens.json"].contains(&n.as_str())
         || n.ends_with(".json") && ["service-account", "service_account", "serviceaccount"].iter().any(|s| n.contains(s))
+}
+
+/// Папки, целиком состоящие из ключей и паролей.
+const KEY_FOLDERS: [&str; 3] = [".ssh", ".aws", ".gnupg"];
+
+/// Ключи узнаём по виду: наши, GitHub, GitLab и частых сервисов, к которым нейросеть могла писать код.
+const KEY_PATTERNS: &str = concat!(
+    r"sk-or-v1-[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_\-]{20,}",
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----",
+    r"|\bsk-(?:proj|svcacct|ant-api\d\d)-[A-Za-z0-9_\-]{32,}|\bsk-[A-Za-z0-9]{40,}",
+    r"|\bAIza[A-Za-z0-9_\-]{35}|\bAKIA[A-Z0-9]{16}\b|\b[sr]k_live_[A-Za-z0-9]{20,}|\bxox[abprs]-[A-Za-z0-9\-]{20,}",
+    r"|\b\d{8,10}:AA[A-Za-z0-9_\-]{32,}|\bhf_[A-Za-z0-9]{30,}|\bnvapi-[A-Za-z0-9_\-]{40,}",
+);
+
+/// Что нельзя отдавать целиком: всё, внутри чего лежат наши данные или домашняя папка, сами данные (кроме рабочей
+/// папки нейросети) и папки с ключами.
+fn forbidden(dir: &Path) -> bool {
+    let real = |p: std::path::PathBuf| p.canonicalize().unwrap_or(p);
+    let data = real(crate::paths::data_dir());
+    let home = directories::UserDirs::new().map(|u| real(u.home_dir().to_path_buf()));
+    data.starts_with(dir)
+        || home.is_some_and(|h| h.starts_with(dir))
+        || dir.starts_with(&data) && !dir.starts_with(data.join("agent").join("sandbox"))
+        || dir.components().any(|c| KEY_FOLDERS.iter().any(|k| c.as_os_str() == *k))
 }
 
 /// Файлы проекта: без служебных папок и того, что в .gitignore. Секреты и крупные файлы называются в `skipped`.
 fn collect(dir: &Path) -> anyhow::Result<(Vec<File>, Vec<String>)> {
     let ours = gitconnect::secrets();
-    // ключи узнаём по виду: к связке ключей из окружения нейросети не обращаемся
-    let looks_secret = regex::bytes::Regex::new(r"sk-or-v1-[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----").expect("шаблон ключей");
+    // к связке ключей из окружения нейросети не обращаемся: ключи узнаём по виду
+    let looks_secret = regex::bytes::Regex::new(KEY_PATTERNS).expect("шаблон ключей");
     let (mut files, mut skipped, mut total) = (Vec::new(), Vec::new(), 0u64);
     let walk = ignore::WalkBuilder::new(dir)
         .hidden(false)
@@ -152,7 +176,8 @@ fn collect(dir: &Path) -> anyhow::Result<(Vec<File>, Vec<String>)> {
         }
         let rel = e.path().strip_prefix(dir)?.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/");
         let meta = e.metadata()?;
-        if secret_name(&e.file_name().to_string_lossy()) || meta.len() > MAX_FILE {
+        let in_key_folder = rel.split('/').any(|p| KEY_FOLDERS.contains(&p));
+        if in_key_folder || secret_name(&e.file_name().to_string_lossy()) || meta.len() > MAX_FILE {
             skipped.push(rel);
             continue;
         }
@@ -246,6 +271,9 @@ pub async fn publish(dir: &Path, opt: Options) -> anyhow::Result<Done> {
     if !dir.is_dir() {
         return refused("Нужна папка проекта, а не файл");
     }
+    if forbidden(&dir) {
+        return refused("Эту папку отправлять нельзя: внутри личные файлы, ключи или данные программы. Укажите папку самого проекта");
+    }
     let token = gitconnect::access_token(host).await?;
     let (files, mut skipped) = collect(&dir)?;
     let me = gitconnect::login(host).unwrap_or_default();
@@ -261,11 +289,10 @@ pub async fn publish(dir: &Path, opt: Options) -> anyhow::Result<Done> {
     if !clean(&owner) || !clean(&name) {
         return refused("Имя репозитория: латинские буквы, цифры, точка, минус, подчёркивание");
     }
-    let message = opt.message.clone().unwrap_or_else(|| "Обновление из Steam Workers".into());
+    let message = opt.message.clone().unwrap_or_else(|| "Обновление из Cosmo Coder".into());
     let dir_key = dir.display().to_string();
     let target_key = format!("{}:{}/{}", host.id(), owner, name).to_lowercase();
-    let confirmed = opt.existing || published(&dir_key, &target_key);
-    let target = Target { host, token: &token, own: owner.eq_ignore_ascii_case(&me), owner, name, public: opt.public, message, confirmed, dir_key, target_key };
+    let target = Target { host, token: &token, own: owner.eq_ignore_ascii_case(&me), owner, name, public: opt.public, message, confirmed: opt.existing, dir_key, target_key };
     let sent = match host {
         Host::GitHub => target.github(files).await?,
         Host::GitLab => target.gitlab(files).await?,
@@ -301,7 +328,7 @@ struct Target<'a> {
     own: bool,
     public: bool,
     message: String,
-    /// можно писать в уже существующий репозиторий
+    /// пользователь сейчас сам разрешил писать в уже существующий репозиторий
     confirmed: bool,
     dir_key: String,
     target_key: String,
@@ -323,17 +350,19 @@ impl Target<'_> {
         }
         refused(format!("Репозиторий {}/{} не найден. В чужой группе создайте его сначала на сайте", self.owner, self.name))
     }
-    /// Согласие на запись в существующий репозиторий; запоминается для этой папки.
+    /// Согласие на запись в существующий репозиторий; запоминается для этой папки и того, открыт он или закрыт:
+    /// если закрытый репозиторий стал открытым, спрашиваем заново.
     fn allow(&self, created: bool, private: bool) -> anyhow::Result<()> {
-        if !created && !self.confirmed {
+        let key = format!("{}:{}", self.target_key, if private { "closed" } else { "open" });
+        if !created && !self.confirmed && !published(&self.dir_key, &key) {
             return refused(format!(
-                "Репозиторий {}/{} уже есть ({}), и эта папка в него ещё не отправлялась. Если это он, добавьте --existing, иначе задайте другое имя: --name",
+                "Репозиторий {}/{} уже есть ({}), и эта папка в него в таком виде ещё не отправлялась. Если это он, добавьте --existing, иначе задайте другое имя: --name",
                 self.owner,
                 self.name,
                 if private { "закрытый" } else { "открытый" }
             ));
         }
-        remember(&self.dir_key, &self.target_key)
+        remember(&self.dir_key, &key)
     }
 
     async fn github(&self, files: Vec<File>) -> anyhow::Result<Sent> {

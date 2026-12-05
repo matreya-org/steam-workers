@@ -10,8 +10,11 @@ import android.os.Build
 import android.os.IBinder
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.security.SecureRandom
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /** Что сейчас с OpenCode. Экраны смотрят на это, а не разбирают текст статуса. */
@@ -38,7 +41,7 @@ class EngineService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Движок", NotificationManager.IMPORTANCE_LOW))
         val n = Notification.Builder(this, CHANNEL)
-            .setContentTitle("Steam Workers работает")
+            .setContentTitle("Cosmo Coder работает")
             .setContentText("OpenCode и роутер бесплатных моделей")
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setOngoing(true)
@@ -64,6 +67,33 @@ class EngineService : Service() {
     }
 
     private fun freePort(): Int = ServerSocket(0).use { it.localPort }
+
+    private fun isFree(port: Int): Boolean = try {
+        ServerSocket().use { it.reuseAddress = true; it.bind(InetSocketAddress("127.0.0.1", port)) }
+        true
+    } catch (_: IOException) { false }
+
+    /**
+     * Настройки вида OpenCode лежат в памяти браузера, привязанной к порту: порт выбираем один раз и держим.
+     * Берём ниже диапазона случайных портов системы, чтобы его не заняли мимоходом.
+     * Если он всё же занят, этот запуск идёт на временном порту, запомненный не меняется.
+     */
+    private fun webPort(): Int {
+        val prefs = getSharedPreferences("sw", MODE_PRIVATE)
+        var wanted = prefs.getInt("ocPort", 0)
+        if (wanted == 0) {
+            wanted = (20000..29999).shuffled().firstOrNull { isFree(it) } ?: return freePort()
+            prefs.edit().putInt("ocPort", wanted).apply()
+        }
+        // прошлый запуск мог ещё не отпустить порт
+        repeat(10) {
+            if (isFree(wanted)) { temporaryPort = false; return wanted }
+            Thread.sleep(300)
+        }
+        log("порт $wanted занят: этот запуск на временном порту, настройки вида будут по умолчанию")
+        temporaryPort = true
+        return freePort()
+    }
 
     /** Запускает процесс и отдаёт его службе. Если пользователь уже нажал «Выключить», процесс гасится и возвращается null. */
     private fun launch(gen: Int, builder: ProcessBuilder, keep: (Process) -> Unit): Process? {
@@ -110,10 +140,10 @@ class EngineService : Service() {
             }
             ppb.redirectErrorStream(true)
             ppb.redirectOutput(File(filesDir, "preview.log"))
-            launch(gen, ppb) { preview = it } ?: return
+            val pp = launch(gen, ppb) { preview = it } ?: return
 
             password = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
-            ocPort = freePort()
+            ocPort = webPort()
             log("запуск OpenCode на порту $ocPort")
             val opb = ProcessBuilder("$native/${Engine.BUN}", File(Engine.ocDir(this), "steamworkers-entry.js").path)
             opb.directory(Engine.workspace(this))
@@ -126,6 +156,8 @@ class EngineService : Service() {
             env["OPENCODE_FILEWATCHER_DISABLE"] = "1"
             env["OPENCODE_DISABLE_FFF"] = "1"
             env["OPENCODE_DISABLE_CLAUDE_CODE"] = "1"
+            // иначе opencode.json и плагины из скачанного проекта подменяют наши настройки и выполняются сами
+            env["OPENCODE_DISABLE_PROJECT_CONFIG"] = "1"
             env["OPENCODE_CONFIG_CONTENT"] = Engine.openCodeConfig(rport, rtoken, Engine.allowlistDir(this).path)
             env["SW_PORT"] = ocPort.toString()
             // чтобы команда sw в оболочке нейросети нашла подключения GitHub и GitLab
@@ -138,13 +170,15 @@ class EngineService : Service() {
             val deadline = System.currentTimeMillis() + 90_000
             while (System.currentTimeMillis() < deadline && gen == generation) {
                 if (!op.isAlive) { fail(gen, "OpenCode завершился (код ${op.exitValue()}), см. opencode.log", PROBLEM_OTHER); return }
-                if (Engine.httpOk("http://127.0.0.1:$ocPort/")) {
+                // сначала слово самого сервера, что порт взял он: иначе ответить мог бы чужой, и ему ушёл бы пароль
+                val listening = File(filesDir, "opencode.log").let { it.exists() && it.readText().contains("server listening on http://127.0.0.1:$ocPort") }
+                if (listening && Engine.httpOk("http://127.0.0.1:$ocPort/")) {
                     synchronized(lock) {
                         if (gen != generation) return
                         phase = EnginePhase.RUNNING
                         log("готово: OpenCode на порту $ocPort, роутер на порту $rport")
                     }
-                    watch(gen, rp, op)
+                    watch(gen, rp, op, pp)
                     return
                 }
                 Thread.sleep(500)
@@ -156,10 +190,17 @@ class EngineService : Service() {
     }
 
     /** Если один из процессов сам завершился, экран не должен продолжать показывать «готов». */
-    private fun watch(gen: Int, router: Process, oc: Process) {
+    private fun watch(gen: Int, router: Process, oc: Process, preview: Process) {
         while (gen == generation) {
+            // без предпросмотра OpenCode работает дальше, но кнопка не должна вести на пустой порт
+            if (previewPort != 0 && !preview.isAlive) {
+                previewPort = 0
+                log("предпросмотр выключился, см. preview.log")
+            }
             if (!router.isAlive || !oc.isAlive) {
-                fail(gen, "процесс движка неожиданно завершился", "OpenCode неожиданно выключился. Нажмите «Открыть OpenCode» ещё раз.")
+                // роутер сам останавливается, если расход по ключу вырос (код 5)
+                val spent = !router.isAlive && router.exitValue() == 5
+                fail(gen, "процесс движка неожиданно завершился", if (spent) routerProblem(5, "") else "OpenCode неожиданно выключился. Нажмите «Открыть OpenCode» ещё раз.")
                 return
             }
             Thread.sleep(2000)
@@ -168,7 +209,7 @@ class EngineService : Service() {
 
     /** Коды выхода роутера: 2 — отказ (нет ключа или лимита), 3 — сеть, 5 — предохранитель расходов. */
     private fun routerProblem(code: Int, err: String) = when {
-        code == 5 -> "Работа остановлена ради безопасности: расход по ключу вырос. Проверьте ключ на сайте OpenRouter."
+        code == 5 -> "Работа остановлена ради безопасности: расход по ключу вырос. Проверьте ключ на сайте OpenRouter, затем нажмите «Сменить вход»."
         code == 3 -> "Нет связи с OpenRouter. Проверьте интернет и нажмите «Открыть OpenCode» ещё раз."
         code == 2 && err.contains("лимита") -> "У ключа нет лимита расходов. Нажмите «Сменить вход» и не меняйте лимит $0.5."
         code == 2 -> "Нужен вход через OpenRouter. Нажмите «Сменить вход» или «Войти и открыть OpenCode»."
@@ -199,7 +240,11 @@ class EngineService : Service() {
     }
 
     private fun killProcesses() {
-        oc?.destroy(); router?.destroy(); preview?.destroy()
+        // не вышедший процесс держал бы порт: добиваем, не задерживая экран
+        for (p in listOfNotNull(oc, router, preview)) {
+            p.destroy()
+            thread { if (!p.waitFor(3, TimeUnit.SECONDS)) p.destroyForcibly() }
+        }
         oc = null; router = null; preview = null
         previewPort = 0
     }
@@ -213,13 +258,13 @@ class EngineService : Service() {
     companion object {
         const val CHANNEL = "engine"
         const val ACTION_STOP = "org.steamworkers.diag.ENGINE_STOP"
-        private const val PROBLEM_OTHER = "Не получилось включить OpenCode. Нажмите «Открыть OpenCode» ещё раз; если не поможет, отправьте журнал из диагностики."
+        private const val PROBLEM_OTHER = "Не получилось включить OpenCode. Нажмите «Открыть OpenCode» ещё раз; если не поможет, нажмите «Отправить журнал ошибок»."
         private val lock = Any()
         @Volatile private var generation = 0
         @Volatile var phase: EnginePhase = EnginePhase.STOPPED
         /** Что случилось и что нажать — для главного экрана (непусто только в состоянии FAILED). */
         @Volatile var problem: String = ""
-        /** Подробный текст для диагностики. */
+        /** Подробный текст для журнала. */
         @Volatile var status: String = "остановлен"
         val running: Boolean get() = phase == EnginePhase.RUNNING
         /** Перед новой попыткой: прошлая неудача не должна считаться итогом этой. */
@@ -233,6 +278,8 @@ class EngineService : Service() {
             }
         }
         @Volatile var ocPort: Int = 0
+        /** Постоянный порт был занят: настройки вида в этом запуске по умолчанию. */
+        @Volatile var temporaryPort: Boolean = false
         @Volatile var password: String = ""
         @Volatile var previewPort: Int = 0
         @Volatile var previewToken: String = ""

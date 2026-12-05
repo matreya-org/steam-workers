@@ -23,6 +23,23 @@ pub fn get_key() -> Option<String> {
     std::fs::read_to_string(paths::key_file()).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
+/// Файл с секретом: закрыт от других пользователей с самого создания.
+pub fn write_private(file: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        options.mode(0o600);
+        let f = options.open(file)?;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?; // файл мог остаться с прежней версии
+        return (&f).write_all(text.as_bytes());
+    }
+    #[cfg(not(unix))]
+    options.open(file)?.write_all(text.as_bytes())
+}
+
 /// Сохраняет ключ в первое сработавшее хранилище и возвращает его описание для пользователя.
 pub fn set_key(key: &str) -> anyhow::Result<String> {
     #[cfg(not(target_os = "android"))]
@@ -35,23 +52,8 @@ pub fn set_key(key: &str) -> anyhow::Result<String> {
     }
     paths::ensure()?;
     let f = paths::key_file();
-    std::fs::write(&f, key)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600));
-    }
+    write_private(&f, key)?;
     Ok(format!("файл {} (слабее системного хранилища)", f.display()))
-}
-
-pub fn delete_key() {
-    #[cfg(not(target_os = "android"))]
-    if !file_only() {
-        if let Ok(e) = keyring::Entry::new(SERVICE, ACCOUNT) {
-            let _ = e.delete_credential();
-        }
-    }
-    let _ = std::fs::remove_file(paths::key_file());
 }
 
 /// Ключ OpenRouter: начинается с `sk-or-v1-`; пробелы и кавычки убираются.

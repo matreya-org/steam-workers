@@ -13,7 +13,6 @@ release/
 .venv-build/
 .venv-build312/
 dist-rust/
-android/rust/target/
 android/.gradle/
 android/build/
 android/app/build/

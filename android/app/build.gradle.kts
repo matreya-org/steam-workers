@@ -48,6 +48,6 @@ android {
         checkOnly += "NewApi"
         abortOnError = true
     }
-    // извлекать .so на диск нужно, чтобы проверить запуск бинарника из nativeLibraryDir
+    // роутер и Bun лежат как .so и запускаются программами из nativeLibraryDir: их надо распаковывать на диск
     packaging { jniLibs { useLegacyPackaging = true } }
 }
