@@ -2,6 +2,7 @@ pub mod env;
 pub mod intake;
 pub mod prompt;
 pub mod report;
+pub mod request;
 pub mod run;
 pub mod search;
 pub mod text;

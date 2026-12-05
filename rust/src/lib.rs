@@ -73,6 +73,23 @@ enum Cmd {
     /// Помощник git для паролей (его вызывает сам git)
     #[command(hide = true)]
     GitCredential { op: String },
+    /// Бум Бум из чата: заявка на проверку файла и то, что человек разрешил передать
+    #[command(disable_help_subcommand = true)]
+    Facts {
+        #[command(subcommand)]
+        cmd: FactsCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum FactsCmd {
+    /// Попросить проверить файл из рабочей папки: печатает `REQUEST <номер>`; проверку запускает человек в Cosmo Coder
+    Request {
+        #[arg(long)]
+        file: std::path::PathBuf,
+    },
+    /// Что человек разрешил передать по заявке
+    Result { id: String },
 }
 
 async fn run(cli: Cli) -> anyhow::Result<()> {
@@ -181,6 +198,24 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             std::io::Read::read_to_string(&mut std::io::stdin(), &mut ask)?;
             if let Some(answer) = gitconnect::credential(&ask).await? {
                 print!("{}", answer);
+            }
+            Ok(())
+        }
+        Some(Cmd::Facts { cmd }) => {
+            // хранилища ключей не открываются, наружу ничего не уходит
+            let env = facts::env::Env::for_cli();
+            match cmd {
+                FactsCmd::Request { file } => {
+                    let r = facts::request::create(&env, &file).map_err(|e| SwError::Refused(e.to_string()))?;
+                    println!("REQUEST {}", r.id);
+                    if !facts::request::app_alive(&env) {
+                        println!("Откройте Cosmo Coder: заявка ждёт 30 минут");
+                    }
+                }
+                FactsCmd::Result { id } => match facts::request::shared(&env, &id) {
+                    Some(text) => println!("{text}"),
+                    None => println!("Пока нечего передать"),
+                },
             }
             Ok(())
         }

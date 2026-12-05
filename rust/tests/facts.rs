@@ -18,6 +18,7 @@ use steam_workers::facts::env::{Env, SearchService};
 use steam_workers::facts::intake::{self, Query};
 use steam_workers::facts::prompt::{Label, Why};
 use steam_workers::facts::report::{self, DISCLAIMER, Fact, Report, Source};
+use steam_workers::facts::request::{self, Request, State as RState};
 use steam_workers::facts::run;
 use steam_workers::router::{self, CallFail, Inner, RouterConfig};
 use steam_workers::state::Store;
@@ -609,4 +610,414 @@ async fn report_id_cannot_escape_folder() {
     assert_eq!(names, ["0123456789abcdef.json"], "временного файла не осталось");
     std::fs::write(dir.join("fedcba9876543210.json"), serde_json::to_string(&rep).unwrap()).unwrap();
     assert!(Report::load(&w.env, "fedcba9876543210").is_err());
+}
+
+// ----- заявки из чата -----
+
+const BIN: &str = env!("CARGO_BIN_EXE_steam-workers");
+
+struct Desk {
+    _tmp: tempfile::TempDir,
+    env: Env,
+    outside: PathBuf,
+}
+
+fn desk() -> Desk {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(ws.join("proj")).unwrap();
+    let outside = tmp.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("a.md"), "outside text").unwrap();
+    let env = Env {
+        data_dir: tmp.path().join("data"),
+        workspace: ws,
+        secrets: Vec::new(),
+        search_key: None,
+        parallel_url: "http://127.0.0.1:9/mcp".into(),
+        exa_url: "http://127.0.0.1:9/exa".into(),
+        search_pause: Duration::ZERO,
+        spend_pause: Duration::ZERO,
+    };
+    Desk { _tmp: tmp, env, outside }
+}
+
+impl Desk {
+    /// Файл внутри рабочей папки из `bytes` букв.
+    fn file(&self, rel: &str, bytes: usize) -> PathBuf {
+        let p = self.env.workspace.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, "a".repeat(bytes)).unwrap();
+        p
+    }
+    fn requests_dir(&self) -> PathBuf {
+        self.env.data_dir.join("facts").join("requests")
+    }
+    fn stored(&self, id: &str) -> Request {
+        serde_json::from_slice(&std::fs::read(self.requests_dir().join(format!("{id}.json"))).unwrap()).unwrap()
+    }
+    fn rewrite(&self, id: &str, edit: impl FnOnce(&mut Value)) {
+        let path = self.requests_dir().join(format!("{id}.json"));
+        let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        edit(&mut v);
+        std::fs::write(&path, v.to_string()).unwrap();
+    }
+    fn pending_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = request::pending(&self.env).into_iter().map(|r| r.id).collect();
+        ids.sort();
+        ids
+    }
+    fn names(&self, dir: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).map(|d| d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+        names.sort();
+        names
+    }
+    /// Запуск настоящей программы с данными и рабочей папкой этого стола.
+    fn cli(&self, ports: [u16; 3], args: &[&str]) -> std::process::Output {
+        let [or, par, exa] = ports;
+        std::process::Command::new(BIN)
+            .env("STEAMWORKERS_HOME", &self.env.data_dir)
+            .env("STEAMWORKERS_KEYSTORE", "file")
+            .env("STEAMWORKERS_WORKSPACE", &self.env.workspace)
+            .env("STEAMWORKERS_UPSTREAM", format!("http://127.0.0.1:{or}"))
+            .env("STEAMWORKERS_SEARCH_PARALLEL", format!("http://127.0.0.1:{par}/mcp"))
+            .env("STEAMWORKERS_SEARCH_EXA", format!("http://127.0.0.1:{exa}/mcp"))
+            .env("STEAMWORKERS_ANTIGRAVITY_CFG", self.env.data_dir.join("none.json"))
+            .args(args)
+            .output()
+            .unwrap()
+    }
+}
+
+fn sorted(mut ids: Vec<String>) -> Vec<String> {
+    ids.sort();
+    ids
+}
+
+fn out(o: &std::process::Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn share_report() -> Report {
+    let page = |n: u32| format!("https://pages.example/{n}");
+    let other = "https://other.example:8443/x?y=1".to_string();
+    let long = format!("Claim with `code`\nand a link https://evil.example/path plus WWW.evil.example/x {}", "x".repeat(400));
+    Report {
+        id: "0123456789abcdef".into(),
+        created: "2026-12-05T10:00:00+00:00".into(),
+        source: Source::File { name: "notes.md".into() },
+        model: MEASURED_MODEL.into(),
+        measured: true,
+        facts: vec![
+            Fact { claim: long, line: Some("SECRET LINE".into()), label: Label::Agrees { url: page(2), quote: "SECRET QUOTE TWO".into() }, pages: vec![page(1), page(2)] },
+            Fact { claim: "Second claim".into(), line: None, label: Label::Contradicts { url: other.clone(), quote: "SECRET QUOTE THREE".into() }, pages: vec![page(2), other] },
+            Fact { claim: "Third claim".into(), line: None, label: Label::NotFound, pages: vec![page(1)] },
+            Fact { claim: "Fourth claim".into(), line: None, label: Label::Unchecked(Why::NotRun("сбой https://api.example/v1 `x`".into())), pages: vec![] },
+            Fact { claim: "Fifth claim".into(), line: None, label: Label::Agrees { url: "not a url".into(), quote: "SECRET QUOTE FIVE".into() }, pages: vec![] },
+        ],
+        remaining_before: Some(40),
+        requests: 5,
+        stopped: None,
+    }
+}
+
+#[test]
+fn request_stays_strictly_inside_workspace() {
+    let d = desk();
+    let ok = d.file("proj/notes.md", 100);
+    let r = request::create(&d.env, &ok).unwrap();
+    assert!(report::valid_id(&r.id), "{}", r.id);
+    assert_eq!(r.file, ok.canonicalize().unwrap());
+    assert_eq!((r.state, r.owner.clone(), r.report.clone()), (RState::Waiting, None, None));
+    assert_eq!(d.stored(&r.id), r);
+    assert!(request::create(&d.env, &d.file("proj/max.md", 61_440)).is_ok(), "ровно 60 КБ можно");
+
+    let sibling = d.env.workspace.with_file_name("ws2").join("a.md");
+    std::fs::create_dir_all(sibling.parent().unwrap()).unwrap();
+    std::fs::write(&sibling, "x").unwrap();
+    let dotdot = d.env.workspace.join("proj").join("..").join("..").join("outside").join("a.md");
+    let big = d.file("proj/big.md", 61_441);
+    let bad = [
+        d.env.workspace.clone(),
+        d.env.workspace.join("proj"),
+        sibling,
+        d.outside.join("a.md"),
+        dotdot,
+        big.clone(),
+        d.file("proj/prod.env", 10),
+        d.file("proj/.ssh/config", 10),
+        d.env.workspace.join("proj").join("missing.md"),
+    ];
+    for path in &bad {
+        assert!(request::create(&d.env, path).is_err(), "{path:?}");
+    }
+    let why = request::create(&d.env, &big).unwrap_err().to_string();
+    assert!(why.contains("60 КБ"), "{why}");
+
+    #[cfg(unix)]
+    {
+        let proj = d.env.workspace.join("proj");
+        std::os::unix::fs::symlink(d.outside.join("a.md"), proj.join("out-link.md")).unwrap();
+        std::os::unix::fs::symlink(&ok, proj.join("in-link.md")).unwrap();
+        std::os::unix::fs::symlink(&d.outside, proj.join("dir-link")).unwrap();
+        for path in [proj.join("out-link.md"), proj.join("in-link.md"), proj.join("dir-link").join("a.md")] {
+            assert!(request::create(&d.env, &path).is_err(), "{path:?}");
+        }
+    }
+    assert_eq!(d.names(&d.requests_dir()).len(), 2, "отказы ничего не пишут");
+}
+
+#[test]
+fn forged_request_file_is_ignored() {
+    let d = desk();
+    let f = d.file("proj/notes.md", 50);
+    let good = request::create(&d.env, &f).unwrap();
+    let dir = d.requests_dir();
+    let base = serde_json::to_value(&good).unwrap();
+    let put = |name: &str, edit: &dyn Fn(&mut Value)| {
+        let mut v = base.clone();
+        edit(&mut v);
+        std::fs::write(dir.join(name), v.to_string()).unwrap();
+    };
+    // номер не по правилам
+    put("0123456789ABCDEF.json", &|v| v["id"] = json!("0123456789ABCDEF"));
+    put("short.json", &|v| v["id"] = json!("short"));
+    // номер не совпадает с именем файла
+    put("aaaaaaaaaaaaaaaa.json", &|v| v["id"] = json!("bbbbbbbbbbbbbbbb"));
+    // файл вне рабочей папки
+    let outside = d.outside.join("a.md");
+    put("cccccccccccccccc.json", &|v| {
+        v["id"] = json!("cccccccccccccccc");
+        v["file"] = json!(outside);
+    });
+    // состояние не «ждёт», а владельца нет
+    for (id, state) in [("dddddddddddddddd", RState::Running), ("eeeeeeeeeeeeeeee", RState::Done)] {
+        put(&format!("{id}.json"), &|v| {
+            v["id"] = json!(id);
+            v["state"] = serde_json::to_value(state).unwrap();
+            v["owner"] = Value::Null;
+        });
+    }
+    std::fs::write(dir.join("ffffffffffffffff.json"), "{").unwrap();
+    assert_eq!(d.pending_ids(), std::slice::from_ref(&good.id));
+    assert_eq!(d.names(&dir).len(), 8, "подделки не удаляются");
+
+    // каждая заявка проверяется заново: файл вырос после заявки
+    std::fs::write(&f, "a".repeat(61_441)).unwrap();
+    assert!(d.pending_ids().is_empty());
+    std::fs::write(&f, "small again").unwrap();
+    assert_eq!(d.pending_ids(), std::slice::from_ref(&good.id));
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(&f).unwrap();
+        std::os::unix::fs::symlink(&outside, &f).unwrap();
+        assert!(d.pending_ids().is_empty(), "файл подменён ссылкой");
+    }
+}
+
+#[test]
+fn waiting_request_expires_running_does_not() {
+    let d = desk();
+    let f = d.file("proj/notes.md", 50);
+    let [old, run, fresh, declined, done] = std::array::from_fn(|_| request::create(&d.env, &f).unwrap().id);
+    let stale = |v: &mut Value| v["created"] = json!(steam_workers::state::now_secs() - 1801.0);
+    d.rewrite(&old, stale);
+    d.rewrite(&run, stale);
+    request::set_state(&d.env, &run, RState::Running, Some("app-1"), None).unwrap();
+    request::set_state(&d.env, &declined, RState::Declined, Some("app-1"), None).unwrap();
+    request::set_state(&d.env, &done, RState::Done, Some("app-1"), Some("0123456789abcdef")).unwrap();
+    assert_eq!(d.stored(&done).report.as_deref(), Some("0123456789abcdef"));
+    assert_eq!(d.pending_ids(), sorted(vec![run.clone(), fresh.clone()]));
+    let running = request::pending(&d.env).into_iter().find(|r| r.id == run).unwrap();
+    assert_eq!((running.state, running.owner.as_deref()), (RState::Running, Some("app-1")));
+
+    d.rewrite(&old, |v| v["created"] = json!(steam_workers::state::now_secs() - 1700.0));
+    assert_eq!(d.pending_ids(), sorted(vec![old.clone(), run.clone(), fresh.clone()]));
+
+    // без владельца заявка выглядела бы подделкой — такое состояние не пишется
+    assert!(request::set_state(&d.env, &fresh, RState::Running, None, None).is_err());
+    assert_eq!(d.stored(&fresh).state, RState::Waiting);
+    assert!(request::set_state(&d.env, "../escape", RState::Running, Some("app-1"), None).is_err());
+    assert!(request::set_state(&d.env, &fresh, RState::Done, Some("app-1"), Some("../report")).is_err());
+    assert!(d.names(&d.requests_dir()).iter().all(|n| n.ends_with(".json") && !n.contains("tmp")));
+}
+
+#[test]
+fn running_of_previous_instance_is_interrupted() {
+    let d = desk();
+    let f = d.file("proj/notes.md", 50);
+    let [old, live, me, waiting] = std::array::from_fn(|_| request::create(&d.env, &f).unwrap().id);
+    for (id, owner) in [(&old, "old"), (&live, "live"), (&me, "me")] {
+        request::set_state(&d.env, id, RState::Running, Some(owner), None).unwrap();
+    }
+    assert!(!request::app_alive(&d.env));
+    request::heartbeat(&d.env, "live").unwrap();
+    assert!(request::app_alive(&d.env));
+    let alive: Value = serde_json::from_slice(&std::fs::read(d.env.data_dir.join("facts").join("alive.json")).unwrap()).unwrap();
+    assert_eq!(alive["instance"], "live");
+    assert!(alive["time"].as_f64().unwrap() > 0.0);
+
+    request::recover(&d.env, "me");
+    assert_eq!((d.stored(&old).state, d.stored(&old).owner.as_deref()), (RState::Interrupted, Some("old")));
+    assert_eq!(d.stored(&live).state, RState::Running, "живой владелец не трогается");
+    assert_eq!(d.stored(&me).state, RState::Running);
+    assert_eq!(d.stored(&waiting).state, RState::Waiting);
+    assert_eq!(d.pending_ids(), sorted(vec![live.clone(), me.clone(), waiting.clone()]));
+
+    // отметка старше 15 с: «live» больше не запущено
+    let mark = json!({"instance": "live", "time": steam_workers::state::now_secs() - 16.0});
+    std::fs::write(d.env.data_dir.join("facts").join("alive.json"), mark.to_string()).unwrap();
+    assert!(!request::app_alive(&d.env));
+    request::recover(&d.env, "me");
+    assert_eq!(d.stored(&live).state, RState::Interrupted);
+    assert_eq!(d.stored(&me).state, RState::Running);
+    assert_eq!(d.pending_ids(), sorted(vec![me, waiting]));
+    assert!(d.names(&d.env.data_dir.join("facts")).iter().all(|n| !n.contains("tmp")));
+}
+
+#[test]
+fn shared_text_has_domains_only() {
+    let d = desk();
+    let f = d.file("proj/notes.md", 50);
+    let id = request::create(&d.env, &f).unwrap().id;
+    let rep = share_report();
+    rep.save(&d.env).unwrap();
+    assert!(request::share(&d.env, &id, &[1]).is_err(), "отчёта у заявки ещё нет");
+    request::set_state(&d.env, &id, RState::Done, Some("app-1"), Some(&rep.id)).unwrap();
+    for picked in [&[0][..], &[6], &[1, 6], &[]] {
+        assert!(request::share(&d.env, &id, picked).is_err(), "{picked:?}");
+    }
+    assert_eq!(request::shared(&d.env, &id), None, "отказ ничего не пишет");
+    assert!(request::share(&d.env, "../escape", &[1]).is_err());
+
+    let text = request::share(&d.env, &id, &[1, 2, 3, 4, 5]).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let line = |prefix: &str| *lines.iter().find(|l| l.starts_with(prefix)).unwrap_or_else(|| panic!("{prefix}: {text}"));
+    let first = line("1. ");
+    assert!(first.starts_with("1. «Claim with code and a link [адрес убран] plus [адрес убран] xxx"), "{first}");
+    assert!(first.ends_with("…» — источник согласен; источник: pages.example [2]"), "{first}");
+    let claim = first.strip_prefix("1. «").unwrap().split("» — ").next().unwrap();
+    assert_eq!(claim.chars().count(), 300, "{claim}");
+    assert_eq!(line("2. "), "2. «Second claim» — источник противоречит; источник: other.example [3]");
+    assert_eq!(line("3. "), "3. «Third claim» — не нашлось; источник: —");
+    assert_eq!(line("4. "), "4. «Fourth claim» — не проверено: сбой [адрес убран] x; источник: —");
+    assert_eq!(line("5. "), "5. «Fifth claim» — источник согласен; источник: —");
+    assert_eq!(*lines.last().unwrap(), DISCLAIMER);
+    for banned in ["SECRET", "://", "`", "www.", "WWW.", "pages.example/"] {
+        assert!(!text.contains(banned), "{banned}: {text}");
+    }
+
+    let path = d.env.data_dir.join("facts").join("shared").join(format!("{id}.txt"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    assert_eq!(request::shared(&d.env, &id), Some(text));
+    assert_eq!(d.names(path.parent().unwrap()), [format!("{id}.txt")], "временного файла не осталось");
+
+    // переданы только выбранные человеком
+    let only = request::share(&d.env, &id, &[3]).unwrap();
+    assert!(only.contains("3. «Third claim»") && !only.contains("Second") && !only.contains("1. «"), "{only}");
+    assert_eq!(request::shared(&d.env, &id), Some(only));
+    assert_eq!(request::shared(&d.env, "../escape"), None);
+}
+
+#[test]
+fn result_prints_only_shared() {
+    let d = desk();
+    let f = d.file("proj/notes.md", 50);
+    let ports = [9, 9, 9];
+    let made = d.cli(ports, &["facts", "request", "--file", f.to_str().unwrap()]);
+    assert!(made.status.success(), "{:?}", made);
+    let id = out(&made).lines().next().and_then(|l| l.strip_prefix("REQUEST ")).expect("REQUEST <id>").to_string();
+    assert!(report::valid_id(&id));
+    assert_eq!(d.stored(&id).state, RState::Waiting);
+
+    let nothing = |o: std::process::Output| {
+        assert!(o.status.success(), "{o:?}");
+        assert_eq!(out(&o), "Пока нечего передать\n");
+    };
+    nothing(d.cli(ports, &["facts", "result", &id]));
+    // отчёт готов, но человек ещё ничего не выбрал: сам отчёт не печатается
+    let rep = share_report();
+    rep.save(&d.env).unwrap();
+    request::set_state(&d.env, &id, RState::Done, Some("app-1"), Some(&rep.id)).unwrap();
+    nothing(d.cli(ports, &["facts", "result", &id]));
+    nothing(d.cli(ports, &["facts", "result", "../../escape"]));
+
+    let text = request::share(&d.env, &id, &[2]).unwrap();
+    let shown = d.cli(ports, &["facts", "result", &id]);
+    assert!(shown.status.success());
+    assert_eq!(out(&shown), format!("{text}\n"));
+    assert!(!out(&shown).contains("SECRET") && !out(&shown).contains("Third claim"));
+}
+
+async fn counting_service() -> (u16, Arc<AtomicUsize>) {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let h = hits.clone();
+    let app = Router::new().fallback(move || {
+        let h = h.clone();
+        async move {
+            h.fetch_add(1, Ordering::SeqCst);
+            status(200, "{}")
+        }
+    });
+    (serve(app).await, hits)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn facts_cli_never_touches_network() {
+    let (or, or_hits) = counting_service().await;
+    let (par, par_hits) = counting_service().await;
+    let (exa, exa_hits) = counting_service().await;
+    let d = Arc::new(desk());
+    let f = d.file("proj/notes.md", 50);
+    let secret = d.file("proj/prod.env", 0);
+    std::fs::write(&secret, "TOKEN=very-private-value-42").unwrap();
+    let run = |args: Vec<String>| {
+        let d = d.clone();
+        tokio::task::spawn_blocking(move || {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            d.cli([or, par, exa], &args)
+        })
+    };
+    let s = |v: &[&str]| v.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+    let file = f.to_str().unwrap();
+
+    let help = run(s(&["facts", "--help"])).await.unwrap();
+    assert!(help.status.success(), "{help:?}");
+    let help = out(&help);
+    let commands: Vec<&str> = help.split("Commands:\n").nth(1).expect("список команд").lines().take_while(|l| !l.trim().is_empty()).map(|l| l.split_whitespace().next().unwrap()).collect();
+    assert_eq!(commands, ["request", "result"], "{help}");
+
+    let made = run(s(&["facts", "request", "--file", file])).await.unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let lines: Vec<String> = out(&made).lines().map(String::from).collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    let id = lines[0].strip_prefix("REQUEST ").unwrap().to_string();
+    assert!(report::valid_id(&id));
+    assert_eq!(lines[1], "Откройте Cosmo Coder: заявка ждёт 30 минут");
+
+    request::heartbeat(&d.env, "app-1").unwrap();
+    let again = run(s(&["facts", "request", "--file", file])).await.unwrap();
+    assert!(again.status.success());
+    assert_eq!(out(&again).lines().count(), 1, "приложение запущено: напоминания нет");
+
+    let result = run(s(&["facts", "result", &id])).await.unwrap();
+    assert!(result.status.success());
+    assert_eq!(out(&result), "Пока нечего передать\n");
+
+    let refused = run(s(&["facts", "request", "--file", secret.to_str().unwrap()])).await.unwrap();
+    assert!(!refused.status.success());
+    let err = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(err.contains("секрет"), "{err}");
+    assert!(out(&refused).is_empty() && !err.contains("very-private-value-42"));
+    let outside = d.outside.join("a.md");
+    let refused = run(s(&["facts", "request", "--file", outside.to_str().unwrap()])).await.unwrap();
+    assert!(!refused.status.success() && out(&refused).is_empty());
+    assert!(!String::from_utf8_lossy(&refused.stderr).contains("outside text"));
+
+    for wrong in [&["facts"][..], &["facts", "request"], &["facts", "result"], &["facts", "check", "x"], &["facts", "help"], &["facts", "request", "--file", file, "extra"], &["facts", "result", &id, "--file", file]] {
+        let o = run(s(wrong)).await.unwrap();
+        assert!(!o.status.success(), "{wrong:?}: {o:?}");
+    }
+    assert_eq!(d.names(&d.requests_dir()).len(), 2, "две заявки, отказы ничего не пишут");
+    assert_eq!((or_hits.load(Ordering::SeqCst), par_hits.load(Ordering::SeqCst), exa_hits.load(Ordering::SeqCst)), (0, 0, 0));
 }

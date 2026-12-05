@@ -72,13 +72,13 @@ pub fn read_file(scanner: &Scanner, path: &Path) -> Result<Prepared, String> {
 }
 
 #[cfg(windows)]
-fn reparse_point(m: &std::fs::Metadata) -> bool {
+pub(super) fn reparse_point(m: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     m.file_attributes() & 0x400 != 0 // FILE_ATTRIBUTE_REPARSE_POINT: ссылки, точки соединения и прочее
 }
 
 #[cfg(not(windows))]
-fn reparse_point(_: &std::fs::Metadata) -> bool {
+pub(super) fn reparse_point(_: &std::fs::Metadata) -> bool {
     false
 }
 
