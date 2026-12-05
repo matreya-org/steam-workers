@@ -61,10 +61,16 @@ enum Kind {
     Anthropic,
 }
 
+/// Движок роутера без порта: им пользуются и локальный порт, и «Бум Бум».
+pub fn engine(cfg: RouterConfig, chain: Vec<String>) -> Arc<Inner> {
+    Arc::new(Inner { cfg, client: openrouter::client(), chain: RwLock::new(chain), port: AtomicU16::new(0), quota: Mutex::new((None, None)) })
+}
+
 pub async fn bind(cfg: RouterConfig, chain: Vec<String>) -> anyhow::Result<(Arc<Inner>, TcpListener)> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
-    let inner = Arc::new(Inner { cfg, client: openrouter::client(), chain: RwLock::new(chain), port: AtomicU16::new(port), quota: Mutex::new((None, None)) });
+    let inner = engine(cfg, chain);
+    inner.port.store(port, Ordering::Relaxed);
     Ok((inner, listener))
 }
 
@@ -237,8 +243,12 @@ async fn quota(s: &Arc<Inner>) -> Option<u64> {
 }
 
 fn ledger(s: &Arc<Inner>, model: &str, http: u16, ok: bool, secs: f64) {
+    ledger_job(s, "router", model, http, ok, secs);
+}
+
+fn ledger_job(s: &Arc<Inner>, job: &str, model: &str, http: u16, ok: bool, secs: f64) {
     use std::io::Write;
-    let line = json!({"ts": iso_utc(), "job": "router", "model": model, "http": http, "ok": ok, "seconds": (secs * 10.0).round() / 10.0});
+    let line = json!({"ts": iso_utc(), "job": job, "model": model, "http": http, "ok": ok, "seconds": (secs * 10.0).round() / 10.0});
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&s.cfg.ledger) {
         let _ = writeln!(f, "{}", line);
     }
@@ -494,6 +504,257 @@ async fn handle(s: Arc<Inner>, h: HeaderMap, body: Bytes, kind: Kind) -> Respons
     error_resp(kind, 502, &format!("Все бесплатные модели сейчас недоступны ({}). Подождите минуту и повторите.", last_reason))
 }
 
+/// Профиль вызова «Бум Бум»: одна модель, поток, без инструментов.
+#[derive(Clone, Debug)]
+pub struct FactsProfile {
+    pub attempts: usize,
+    /// Сколько ждать заголовки ответа.
+    pub first_byte: Duration,
+    /// Сколько ждать первое настоящее событие потока (с начала попытки).
+    pub first_event: Duration,
+    /// Общий срок на все попытки (с начала вызова).
+    pub total: Duration,
+    pub max_tokens: u32,
+}
+
+impl Default for FactsProfile {
+    fn default() -> Self {
+        FactsProfile { attempts: 2, first_byte: Duration::from_secs(180), first_event: Duration::from_secs(180), total: Duration::from_secs(600), max_tokens: 16_000 }
+    }
+}
+
+/// Ответ модели целиком: склейка текста потока и последняя непустая причина остановки.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub text: String,
+    pub finish_reason: Option<String>,
+    pub model: String,
+}
+
+/// Почему вызов «Бум Бум» не дал ответа.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallFail {
+    /// Предохранитель расходов сработал.
+    Halted,
+    /// Бесплатные запросы на сегодня кончились.
+    DaySpent,
+    /// Лимит запросов аккаунта (не дневной).
+    AccountLimit,
+    /// Ключ или счёт отклонён: начало ответа OpenRouter.
+    KeyRefused(String),
+    /// Модель не бесплатная: запрос не отправлялся.
+    NotFree,
+    /// Модель не ответила: причина.
+    Failed(String),
+}
+
+/// Потолок профиля: больше попыток и дольше общего срока не даёт никакой `FactsProfile`.
+const FACTS_MAX_ATTEMPTS: usize = 2;
+const FACTS_MAX_TOTAL: Duration = Duration::from_secs(600);
+/// Поток длиннее этого считается оборванным (16 000 токенов ответа укладываются с огромным запасом).
+const FACTS_MAX_STREAM: usize = 32 << 20;
+const BROKEN: &str = "поток оборвался";
+
+/// Чем кончилась одна попытка.
+enum Try {
+    Done(Answer),
+    /// Можно ещё раз: причина.
+    Retry(String),
+    Stop(CallFail),
+}
+
+/// Один вызов одной модели для «Бум Бум». Другую модель не подставляет; пауза модели в `Store` не мешает.
+/// Перед каждой попыткой: предохранитель, бесплатность модели (без сетевых обращений), дневной счётчик.
+pub async fn facts_call(s: &Arc<Inner>, model: &str, p: &FactsProfile, system: &str, user: &str) -> Result<Answer, CallFail> {
+    let started = Instant::now();
+    let total = p.total.min(FACTS_MAX_TOTAL);
+    let end = tokio::time::Instant::from_std(started + total);
+    let url = format!("{}/chat/completions", s.cfg.upstream);
+    let body = json!({
+        "model": model,
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        "stream": true,
+        "max_tokens": p.max_tokens,
+    });
+    let mut last = "нет ответа".to_string();
+    for n in 0..p.attempts.min(FACTS_MAX_ATTEMPTS) {
+        if n > 0 && started.elapsed() >= total {
+            break;
+        }
+        if s.cfg.store.load().halt {
+            return Err(CallFail::Halted);
+        }
+        // только «:free»; `openrouter/free` сюда не годится, хотя is_allowed_model его пропускает
+        if !(model.ends_with(":free") && chain::is_allowed_model(model)) {
+            return Err(CallFail::NotFree);
+        }
+        if quota(s).await == Some(0) {
+            return Err(CallFail::DaySpent);
+        }
+        if started.elapsed() >= total {
+            break; // срок ушёл, пока спрашивали счётчик: запрос уже не отправляем
+        }
+        match facts_try(s, &url, model, &body, p, end).await {
+            Try::Done(a) => return Ok(a),
+            Try::Retry(why) => last = why,
+            Try::Stop(f) => return Err(f),
+        }
+    }
+    Err(CallFail::Failed(last))
+}
+
+/// Отказ 429 (в заголовке или внутри ответа 200): лимит аккаунта останавливает вызов, лимит модели — пауза ей.
+fn facts_limit(s: &Arc<Inner>, model: &str, l: Limit429) -> Try {
+    match l {
+        Limit429::Account { daily, .. } => {
+            *s.quota.lock().unwrap() = (None, None); // следующий вызов спросит счётчик заново
+            Try::Stop(if daily { CallFail::DaySpent } else { CallFail::AccountLimit })
+        }
+        Limit429::Model { pause } => {
+            mark(s, model, Some(pause), false);
+            Try::Stop(CallFail::Failed("лимит модели".into()))
+        }
+    }
+}
+
+async fn facts_try(s: &Arc<Inner>, url: &str, model: &str, body: &Value, p: &FactsProfile, end: tokio::time::Instant) -> Try {
+    let t0 = Instant::now();
+    let led = |http: u16, ok: bool| ledger_job(s, "facts", model, http, ok, t0.elapsed().as_secs_f64());
+    let req = s.client.post(url).bearer_auth(&s.cfg.key).header("X-Title", "Cosmo Coder").json(body);
+    let resp = match tokio::time::timeout_at(end.min(tokio::time::Instant::now() + p.first_byte), req.send()).await {
+        Ok(Ok(r)) => r,
+        _ => {
+            led(0, false);
+            mark(s, model, None, false);
+            return Try::Retry("нет ответа".into());
+        }
+    };
+    let code = resp.status().as_u16();
+    if code == 429 {
+        let headers = resp.headers().clone();
+        let text = tokio::time::timeout_at(end, resp.text()).await.ok().and_then(Result::ok).unwrap_or_default();
+        led(code, false);
+        return facts_limit(s, model, ratelimit::classify(&headers, &text));
+    }
+    if matches!(code, 401..=403) {
+        let text = tokio::time::timeout_at(end, resp.text()).await.ok().and_then(Result::ok).unwrap_or_default();
+        led(code, false);
+        return Try::Stop(CallFail::KeyRefused(text.chars().take(200).collect()));
+    }
+    if !resp.status().is_success() {
+        led(code, false);
+        if code >= 500 {
+            mark(s, model, None, false);
+            return Try::Retry(format!("ответ {}", code));
+        }
+        // слишком большой или неверный запрос: повтор не поможет, модель не виновата
+        return Try::Stop(CallFail::Failed(format!("ответ {}", code)));
+    }
+    let started = match first_event(resp, end.min(tokio::time::Instant::from_std(t0 + p.first_event))).await {
+        Ok(r) => r,
+        Err(refusal) => {
+            led(200, false);
+            return match refusal.limit {
+                Some(l) => facts_limit(s, model, l),
+                None => {
+                    mark(s, model, None, false);
+                    Try::Retry(refusal.reason)
+                }
+            };
+        }
+    };
+    match read_stream(started, end).await {
+        Ok((text, finish_reason)) => {
+            led(200, true);
+            mark(s, model, None, true);
+            Try::Done(Answer { text, finish_reason, model: model.to_string() })
+        }
+        Err(Streamed::Limit(l)) => {
+            led(200, false);
+            facts_limit(s, model, l)
+        }
+        Err(Streamed::Broken(why)) => {
+            led(200, false);
+            mark(s, model, None, false);
+            Try::Retry(why)
+        }
+    }
+}
+
+enum Streamed {
+    Limit(Limit429),
+    Broken(String),
+}
+
+/// Дочитывает поток до конца (не дольше общего срока): склейка `choices[0].delta.content` и последняя непустая
+/// `finish_reason`. Без `[DONE]` и без `finish_reason` — оборван; ошибка внутри — отказ.
+async fn read_stream(r: Response, end: tokio::time::Instant) -> Result<(String, Option<String>), Streamed> {
+    let mut stream = r.into_body().into_data_stream();
+    let mut buf: Vec<u8> = Vec::new();
+    let mut size = 0usize;
+    let mut text = String::new();
+    let mut finish: Option<String> = None;
+    loop {
+        while let Some(pos) = buf.windows(2).position(|w| w == b"\n\n") {
+            let ev: Vec<u8> = buf.drain(..pos + 2).collect();
+            if stream_event(&ev[..pos], &mut text, &mut finish)? {
+                return Ok((text, finish));
+            }
+        }
+        match tokio::time::timeout_at(end, stream.next()).await {
+            Ok(Some(Ok(chunk))) => {
+                size += chunk.len();
+                if size > FACTS_MAX_STREAM {
+                    return Err(Streamed::Broken(BROKEN.into()));
+                }
+                buf.extend(chunk.iter().filter(|b| **b != b'\r'));
+            }
+            Ok(None) => break,
+            Ok(Some(Err(_))) | Err(_) => return Err(Streamed::Broken(BROKEN.into())),
+        }
+    }
+    // последнее событие могло прийти без пустой строки в конце
+    let done = !buf.is_empty() && stream_event(&buf, &mut text, &mut finish)?;
+    if done || finish.is_some() { Ok((text, finish)) } else { Err(Streamed::Broken(BROKEN.into())) }
+}
+
+/// Одно событие потока. `Ok(true)` — пришёл `[DONE]`.
+fn stream_event(ev: &[u8], text: &mut String, finish: &mut Option<String>) -> Result<bool, Streamed> {
+    let ev = String::from_utf8_lossy(ev);
+    let mut data = String::new();
+    let mut has = false;
+    for line in ev.lines() {
+        if line.starts_with(':') {
+            continue;
+        }
+        if let Some(d) = line.strip_prefix("data:") {
+            has = true;
+            data.push_str(d.trim_start());
+        }
+    }
+    if !has {
+        return Ok(false);
+    }
+    if data.trim() == "[DONE]" {
+        return Ok(true);
+    }
+    let v: Value = serde_json::from_str(&data).map_err(|_| Streamed::Broken("неразборчивый поток".into()))?;
+    if v.get("error").is_some() || v.get("type").and_then(|t| t.as_str()) == Some("error") {
+        return Err(match ratelimit::classify_embedded(&data) {
+            Some(l) => Streamed::Limit(l),
+            None => Streamed::Broken(format!("ошибка в потоке: {}", data.chars().take(120).collect::<String>())),
+        });
+    }
+    let c = &v["choices"][0];
+    if let Some(t) = c["delta"]["content"].as_str() {
+        text.push_str(t);
+    }
+    if let Some(f) = c["finish_reason"].as_str().filter(|f| !f.is_empty()) {
+        *finish = Some(f.to_string());
+    }
+    Ok(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -526,18 +787,46 @@ mod tests {
         Pings,
         /// заголовки пришли, дальше тишина
         Silent,
+        /// ответ с этим кодом и длинным текстом ошибки
+        Status(u16),
+        /// «Бум Бум»: поток кусками по 5 байт (рвёт буквы и события), текст «Привет», причина stop, [DONE]
+        FactsOk,
+        /// «Бум Бум»: кусок текста, и поток кончается без [DONE] и без finish_reason
+        FactsBroken,
+        /// первая попытка — как FactsBroken, следующие — как FactsOk
+        FactsBrokenOnce,
+        /// одно событие, потом тишина
+        FactsHang,
     }
 
     struct Fake {
         key_calls: std::sync::atomic::AtomicUsize,
         beh: Mutex<HashMap<String, B>>,
         seen: Mutex<Vec<(String, Value)>>,
+        headers: Mutex<Vec<HeaderMap>>,
     }
 
-    async fn fake_h(AState(f): AState<Arc<Fake>>, uri: axum::http::Uri, body: Bytes) -> Response {
+    const FACTS_SSE: &str = ": OPENROUTER PROCESSING\n\n\
+        data: {\"choices\":[{\"delta\":{\"content\":\"При\"},\"finish_reason\":null}]}\n\n\
+        data: {\"choices\":[{\"delta\":{\"content\":\"вет\"},\"finish_reason\":null}]}\r\n\r\n\
+        data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n\
+        data: {\"choices\":[{\"delta\":{\"content\":\"\"},\"finish_reason\":\"\"}]}\n\n\
+        data: [DONE]\n\n";
+
+    fn chunked(t: &str, n: usize) -> Response {
+        let parts: Vec<Result<Bytes, std::io::Error>> = t.as_bytes().chunks(n).map(|c| Ok(Bytes::copy_from_slice(c))).collect();
+        Response::builder().status(200).header(header::CONTENT_TYPE, "text/event-stream").body(Body::from_stream(futures_util::stream::iter(parts))).unwrap()
+    }
+
+    async fn fake_h(AState(f): AState<Arc<Fake>>, uri: axum::http::Uri, h: HeaderMap, body: Bytes) -> Response {
         let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
         let model = v["model"].as_str().unwrap_or("").to_string();
-        f.seen.lock().unwrap().push((uri.path().to_string(), v.clone()));
+        let calls = {
+            let mut seen = f.seen.lock().unwrap();
+            seen.push((uri.path().to_string(), v.clone()));
+            seen.iter().filter(|(_, x)| x["model"] == v["model"]).count()
+        };
+        f.headers.lock().unwrap().push(h);
         let b = f.beh.lock().unwrap().get(&model).copied().unwrap_or(B::Ok);
         let stream = v["stream"].as_bool().unwrap_or(false);
         let sse = |t: String| Response::builder().status(200).header(header::CONTENT_TYPE, "text/event-stream").body(Body::from(t)).unwrap();
@@ -585,6 +874,20 @@ mod tests {
                 let st = futures_util::stream::pending::<Result<Bytes, std::io::Error>>();
                 Response::builder().status(200).header(header::CONTENT_TYPE, "text/event-stream").body(Body::from_stream(st)).unwrap()
             }
+            B::Status(code) => json_resp(code, json!({"error": {"message": "x".repeat(300)}})),
+            B::FactsOk => chunked(FACTS_SSE, 5),
+            B::FactsBroken => sse("data: {\"choices\":[{\"delta\":{\"content\":\"обры\"}}]}\n\n".into()),
+            B::FactsBrokenOnce => {
+                if calls == 1 {
+                    sse("data: {\"choices\":[{\"delta\":{\"content\":\"обры\"}}]}\n\n".into())
+                } else {
+                    chunked(FACTS_SSE, 5)
+                }
+            }
+            B::FactsHang => {
+                let first = futures_util::stream::iter(vec![Ok::<Bytes, std::io::Error>(Bytes::from_static(b"data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n"))]);
+                Response::builder().status(200).header(header::CONTENT_TYPE, "text/event-stream").body(Body::from_stream(first.chain(futures_util::stream::pending()))).unwrap()
+            }
             B::Ok => {
                 if stream {
                     sse(format!(": OPENROUTER PROCESSING\n\ndata: {{\"model\":\"{}\",\"choices\":[{{\"delta\":{{\"content\":\"hi\"}}}}]}}\n\ndata: [DONE]\n\n", model))
@@ -602,7 +905,12 @@ mod tests {
     }
 
     async fn spawn_fake(beh: Vec<(&str, B)>) -> (u16, Arc<Fake>) {
-        let fake = Arc::new(Fake { key_calls: Default::default(), beh: Mutex::new(beh.into_iter().map(|(k, v)| (k.to_string(), v)).collect()), seen: Mutex::new(vec![]) });
+        let fake = Arc::new(Fake {
+            key_calls: Default::default(),
+            beh: Mutex::new(beh.into_iter().map(|(k, v)| (k.to_string(), v)).collect()),
+            seen: Mutex::new(vec![]),
+            headers: Mutex::new(vec![]),
+        });
         let app = Router::new().route("/chat/completions", post(fake_h)).route("/messages", post(fake_h)).route("/key", get(fake_key)).with_state(fake.clone());
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
@@ -942,5 +1250,225 @@ mod tests {
         e.store.update(|st| { st.cooldown.insert("a:free".into(), now_secs() - 1.0); }).unwrap();
         let (_, body) = post_chat(&e, false).await;
         assert!(body.contains("a:free"));
+    }
+
+    // ----- «Бум Бум» -----
+
+    struct FactsEnv {
+        inner: Arc<Inner>,
+        fake: Arc<Fake>,
+        dir: tempfile::TempDir,
+    }
+
+    async fn facts_env(beh: Vec<(&str, B)>, check_quota: bool) -> FactsEnv {
+        let (up, fake) = spawn_fake(beh).await;
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = RouterConfig {
+            upstream: format!("http://127.0.0.1:{}", up),
+            key: "real-key".into(),
+            token: "local-token".into(),
+            store: Store::new(dir.path().join("state.json")),
+            ledger: dir.path().join("ledger.jsonl"),
+            chain_file: None,
+            check_quota,
+            attempts: 4,
+            first_byte_timeout: Duration::from_secs(5),
+            first_event_timeout: Duration::from_secs(1),
+            total_budget: Duration::from_millis(2500),
+        };
+        FactsEnv { inner: engine(cfg, vec![]), fake, dir }
+    }
+
+    fn quick() -> FactsProfile {
+        FactsProfile { attempts: 2, first_byte: Duration::from_secs(5), first_event: Duration::from_secs(1), total: Duration::from_secs(10), max_tokens: 16_000 }
+    }
+
+    async fn ask(e: &FactsEnv, model: &str, p: &FactsProfile) -> Result<Answer, CallFail> {
+        facts_call(&e.inner, model, p, "SYS", "USR").await
+    }
+
+    fn sent(e: &FactsEnv) -> usize {
+        e.fake.seen.lock().unwrap().len()
+    }
+
+    fn ledger_lines(dir: &std::path::Path) -> Vec<Value> {
+        std::fs::read_to_string(dir.join("ledger.jsonl")).unwrap_or_default().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    }
+
+    fn failed(r: &Result<Answer, CallFail>) -> String {
+        match r {
+            Err(CallFail::Failed(t)) => t.clone(),
+            other => panic!("ждали Failed: {:?}", other),
+        }
+    }
+
+    #[test]
+    fn facts_chain_needs_free_big_text_models() {
+        let m = |id: &str, free: bool, ctx: u64, out: &str| {
+            json!({"id": id, "pricing": {"prompt": if free {"0"} else {"0.000001"}, "completion": if free {"0"} else {"0.000002"}},
+                   "context_length": ctx, "architecture": {"output_modalities": [out]}, "supported_parameters": ["max_tokens"]})
+        };
+        let models = json!({"data": [
+            m("b/big:free", true, 200_000, "text"), m("a/big:free", true, 200_000, "text"), m("c/edge:free", true, 64_000, "text"),
+            m(chain::MEASURED_MODEL, true, 100_000, "text"), m("small/ctx:free", true, 63_999, "text"), m("paid/x", false, 1_000_000, "text"),
+            m("paid/x:free", false, 1_000_000, "text"), m("openrouter/free", true, 1_000_000, "text"), m("zero/no-suffix", true, 1_000_000, "text"),
+            m("google/lyria-3:free", true, 200_000, "text"), m("pic/gen:free", true, 200_000, "image"), m("huge/one:free", true, 2_000_000, "text")]});
+        let c = chain::facts_chain(&models);
+        assert_eq!(c, vec![chain::MEASURED_MODEL, "huge/one:free", "a/big:free", "b/big:free", "c/edge:free"]);
+        assert!(c.iter().all(|i| i.ends_with(":free")));
+        assert_eq!(chain::FACTS_MIN_CONTEXT, 64_000);
+        // без измеренной модели порядок тот же, просто без неё
+        let models = json!({"data": [m("a/x:free", true, 70_000, "text"), m("b/x:free", true, 90_000, "text")]});
+        assert_eq!(chain::facts_chain(&models), vec!["b/x:free", "a/x:free"]);
+    }
+
+    #[tokio::test]
+    async fn facts_call_collects_stream_and_finish_reason() {
+        let p = FactsProfile::default();
+        assert_eq!((p.attempts, p.first_byte, p.first_event, p.total, p.max_tokens), (2, Duration::from_secs(180), Duration::from_secs(180), Duration::from_secs(600), 16_000));
+        let e = facts_env(vec![("m:free", B::FactsOk)], false).await;
+        // пауза модели в Store вызову не мешает: модель выбрал человек
+        e.inner.cfg.store.update(|st| { st.cooldown.insert("m:free".into(), now_secs() + 1000.0); st.fails.insert("m:free".into(), 2); }).unwrap();
+        let r = ask(&e, "m:free", &p).await;
+        assert_eq!(r, Ok(Answer { text: "Привет".into(), finish_reason: Some("stop".into()), model: "m:free".into() }));
+        let seen = e.fake.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        let (path, v) = &seen[0];
+        assert_eq!(path, "/chat/completions");
+        assert_eq!(v, &json!({"model": "m:free", "stream": true, "max_tokens": 16000,
+                              "messages": [{"role": "system", "content": "SYS"}, {"role": "user", "content": "USR"}]}));
+        let h = &e.fake.headers.lock().unwrap()[0];
+        assert_eq!(h.get(header::AUTHORIZATION).unwrap(), "Bearer real-key");
+        assert_eq!(h.get("x-title").unwrap(), "Cosmo Coder");
+        assert_eq!(e.inner.cfg.store.load().fails.get("m:free").copied(), Some(0), "успех отмечен");
+    }
+
+    #[tokio::test]
+    async fn facts_call_never_sends_paid_or_router_model() {
+        let e = facts_env(vec![], true).await;
+        for m in ["paid/x", "openrouter/free", "", "x:free/paid", "m:FREE"] {
+            assert_eq!(ask(&e, m, &quick()).await, Err(CallFail::NotFree), "{m}");
+        }
+        assert_eq!(sent(&e), 0, "наружу ничего не ушло");
+        assert_eq!(e.fake.key_calls.load(Ordering::Relaxed), 0, "даже счётчик не спрашивали");
+        assert!(ledger_lines(e.dir.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn facts_halt_stops_before_any_request() {
+        let e = facts_env(vec![], true).await;
+        e.inner.cfg.store.update(|st| st.halt = true).unwrap();
+        assert_eq!(ask(&e, "m:free", &quick()).await, Err(CallFail::Halted));
+        assert_eq!((sent(&e), e.fake.key_calls.load(Ordering::Relaxed)), (0, 0));
+        e.inner.cfg.store.update(|st| st.halt = false).unwrap();
+        *e.inner.quota.lock().unwrap() = (Some(Instant::now()), Some(0));
+        assert_eq!(ask(&e, "m:free", &quick()).await, Err(CallFail::DaySpent));
+        assert_eq!(sent(&e), 0, "дневной лимит исчерпан — запроса нет");
+        assert!(ledger_lines(e.dir.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn facts_account_429_returns_at_once() {
+        for (bad, want) in [(B::Err429Account, CallFail::AccountLimit), (B::Err429Daily, CallFail::DaySpent), (B::Embedded429Account, CallFail::AccountLimit)] {
+            let e = facts_env(vec![("m:free", bad)], false).await;
+            assert_eq!(ask(&e, "m:free", &quick()).await, Err(want.clone()));
+            assert_eq!(sent(&e), 1, "{:?}: второй попытки нет", want);
+            let st = e.inner.cfg.store.load();
+            assert!(st.cooldown.is_empty() && st.fails.is_empty(), "модель не виновата: {:?} {:?}", st.cooldown, st.fails);
+        }
+        // отказ самой модели: пауза ей, вторая попытка не нужна
+        let e = facts_env(vec![("m:free", B::Err429Upstream(None))], false).await;
+        assert_eq!(failed(&ask(&e, "m:free", &quick()).await), "лимит модели");
+        assert_eq!(sent(&e), 1);
+        let p = e.inner.cfg.store.load().cooldown.get("m:free").map(|t| t - now_secs()).unwrap_or(0.0);
+        assert!(p > 290.0 && p <= 300.0, "{}", p);
+    }
+
+    #[tokio::test]
+    async fn facts_size_error_leaves_no_cooldown() {
+        for code in [413u16, 400, 404] {
+            let e = facts_env(vec![("m:free", B::Status(code))], false).await;
+            assert_eq!(failed(&ask(&e, "m:free", &quick()).await), format!("ответ {}", code));
+            assert_eq!(sent(&e), 1, "{code}: повтор того же запроса не поможет");
+            let st = e.inner.cfg.store.load();
+            assert!(st.cooldown.is_empty() && st.fails.is_empty(), "{code}: {:?} {:?}", st.cooldown, st.fails);
+        }
+    }
+
+    #[tokio::test]
+    async fn facts_key_refused_stops_at_once() {
+        for code in [401u16, 402, 403] {
+            let e = facts_env(vec![("m:free", B::Status(code))], false).await;
+            match ask(&e, "m:free", &quick()).await {
+                Err(CallFail::KeyRefused(t)) => {
+                    assert_eq!(t.chars().count(), 200, "{code}");
+                    assert!(t.starts_with("{\"error\""), "{t}");
+                }
+                other => panic!("{code}: {:?}", other),
+            }
+            assert_eq!(sent(&e), 1);
+            assert!(e.inner.cfg.store.load().cooldown.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn facts_broken_stream_is_retried_once() {
+        let e = facts_env(vec![("m:free", B::FactsBrokenOnce)], false).await;
+        let r = ask(&e, "m:free", &quick()).await;
+        assert_eq!(r.map(|a| a.text), Ok("Привет".to_string()), "оборванный кусок не склеивается с ответом");
+        assert_eq!(sent(&e), 2);
+        let e = facts_env(vec![("m:free", B::FactsBroken)], false).await;
+        assert_eq!(failed(&ask(&e, "m:free", &quick()).await), "поток оборвался");
+        assert_eq!(sent(&e), 2);
+        assert!(e.inner.cfg.store.load().cooldown.contains_key("m:free"), "неудача отмечена");
+        let e = facts_env(vec![("m:free", B::ErrEvent)], false).await;
+        let why = failed(&ask(&e, "m:free", &quick()).await);
+        assert!(why.starts_with("ошибка в потоке") && why.contains("\"x\""), "{why}");
+        assert_eq!(sent(&e), 2);
+    }
+
+    #[tokio::test]
+    async fn facts_two_attempts_at_most() {
+        let mut p = quick();
+        p.attempts = 5;
+        let e = facts_env(vec![("m:free", B::Err500)], false).await;
+        assert_eq!(failed(&ask(&e, "m:free", &p).await), "ответ 500");
+        assert_eq!(sent(&e), 2, "больше двух попыток профиль не даёт");
+        // общий срок: вторая попытка обрывается вместе с ним
+        let mut p = quick();
+        p.total = Duration::from_millis(1500);
+        let e = facts_env(vec![("m:free", B::Silent)], false).await;
+        let t0 = Instant::now();
+        let _ = failed(&ask(&e, "m:free", &p).await);
+        let took = t0.elapsed();
+        assert!(took >= Duration::from_millis(1400) && took < Duration::from_millis(2500), "{:?}", took);
+        assert_eq!(sent(&e), 2);
+        // общий срок вышел в первой попытке — второй нет
+        p.total = Duration::from_millis(900);
+        let e = facts_env(vec![("m:free", B::Silent)], false).await;
+        let _ = failed(&ask(&e, "m:free", &p).await);
+        assert_eq!(sent(&e), 1);
+        // поток начался и завис: общий срок обрывает и его
+        let e = facts_env(vec![("m:free", B::FactsHang)], false).await;
+        let t0 = Instant::now();
+        assert_eq!(failed(&ask(&e, "m:free", &p).await), "поток оборвался");
+        assert!(t0.elapsed() < Duration::from_millis(1800), "{:?}", t0.elapsed());
+        assert_eq!(sent(&e), 1);
+    }
+
+    #[tokio::test]
+    async fn facts_ledger_marks_job() {
+        let e = facts_env(vec![("m:free", B::FactsBrokenOnce)], false).await;
+        ask(&e, "m:free", &quick()).await.unwrap();
+        let l = ledger_lines(e.dir.path());
+        assert_eq!(l.len(), 2, "строка на каждую попытку: {:?}", l);
+        assert!(l.iter().all(|x| x["job"] == "facts" && x["model"] == "m:free" && x["http"] == 200), "{:?}", l);
+        assert_eq!((l[0]["ok"].clone(), l[1]["ok"].clone()), (json!(false), json!(true)));
+        // у старых вызовов роутера — по-прежнему "router"
+        let r = setup(vec![], vec!["a:free"]).await;
+        let _ = post_chat(&r, false).await;
+        let l = ledger_lines(r._dir.path());
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0]["job"], "router");
     }
 }

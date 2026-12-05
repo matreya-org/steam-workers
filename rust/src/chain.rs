@@ -58,6 +58,35 @@ pub fn build_chain(models: &Value) -> Vec<String> {
     chain
 }
 
+/// «Бум Бум»: окно модели не меньше этого.
+pub const FACTS_MIN_CONTEXT: u64 = 64_000;
+/// Модель, на которой «Бум Бум» измерен; остальные — «не измерено».
+pub const MEASURED_MODEL: &str = "nvidia/nemotron-3-ultra-550b-a55b:free";
+
+/// Модели для «Бум Бум»: цена ноль, выход текст, окно от 64 000, id на «:free» (не `openrouter/free`), без EXCLUDE.
+/// Измеренная модель первой, остальные — по окну по убыванию, затем по id.
+pub fn facts_chain(models: &Value) -> Vec<String> {
+    let empty = vec![];
+    let data = models["data"].as_array().unwrap_or(&empty);
+    let mut ok: Vec<(String, u64)> = Vec::new();
+    for m in data {
+        let id = match m["id"].as_str() {
+            Some(i) => i,
+            None => continue,
+        };
+        if !id.ends_with(":free") || !price_zero(m) || EXCLUDE.iter().any(|x| id.contains(x)) {
+            continue;
+        }
+        let text_out = m["architecture"]["output_modalities"].as_array().map(|a| a.iter().any(|x| x == "text")).unwrap_or(true);
+        let ctx = m["context_length"].as_u64().unwrap_or(0);
+        if text_out && ctx >= FACTS_MIN_CONTEXT && !ok.iter().any(|(i, _)| i == id) {
+            ok.push((id.to_string(), ctx));
+        }
+    }
+    ok.sort_by(|a, b| (b.0 == MEASURED_MODEL).cmp(&(a.0 == MEASURED_MODEL)).then(b.1.cmp(&a.1)).then(a.0.cmp(&b.0)));
+    ok.into_iter().map(|(i, _)| i).collect()
+}
+
 /// Модели, которые сейчас не на паузе.
 pub fn available(chain: &[String], st: &State, now: f64) -> Vec<String> {
     chain.iter().filter(|m| st.cooldown.get(*m).copied().unwrap_or(0.0) <= now).cloned().collect()
