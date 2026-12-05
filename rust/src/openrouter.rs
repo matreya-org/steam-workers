@@ -28,7 +28,7 @@ pub fn client() -> reqwest::Client {
 
 /// Android: встроенные корневые сертификаты и ring, без проверки сертификатов через Java.
 #[cfg(target_os = "android")]
-fn android_tls() -> rustls::ClientConfig {
+pub(crate) fn android_tls() -> rustls::ClientConfig {
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
     rustls::ClientConfig::builder_with_provider(provider)

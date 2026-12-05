@@ -38,6 +38,9 @@ pub fn available(env: &Env) -> Result<(), String> {
 
 /// Текст из ответа MCP `tools/call`: JSON целиком или первая строка `data:` потока SSE.
 pub fn mcp_text(status: u16, raw: &str) -> Result<String, String> {
+    if (300..400).contains(&status) {
+        return Err("служба поиска ответила перенаправлением; по нему поиск не идёт".into());
+    }
     if !(200..300).contains(&status) {
         return Err(format!("служба поиска ответила кодом {status}"));
     }
@@ -154,8 +157,18 @@ async fn try_service(client: &reqwest::Client, env: &Env, service: SearchService
     Vec::new()
 }
 
+/// Клиент для `search`: не идёт за перенаправлением. reqwest при переходе на другой адрес снимает только
+/// `Authorization`, а `x-api-key` унёс бы ключ Exa на чужой адрес.
+pub fn client() -> reqwest::Client {
+    let b = reqwest::Client::builder().connect_timeout(Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none());
+    #[cfg(target_os = "android")]
+    let b = b.tls_backend_preconfigured(crate::openrouter::android_tls());
+    b.build().expect("http client")
+}
+
 /// Страницы по утверждению. Сначала `available` (иначе `Err` без запросов). Со своим ключом — только его служба;
 /// без ключа (только с признаком `keyless-search`) — Parallel, затем Exa. Ни одна не дала страниц → `service: None`.
+/// Вызывать только с клиентом из [`client`]: он не идёт за перенаправлением, и ключ не уходит с адреса своей службы.
 pub async fn search(client: &reqwest::Client, env: &Env, claim: &str) -> Result<Found, String> {
     available(env)?;
     let mut errors = Vec::new();
@@ -279,6 +292,7 @@ mod tests {
     fn mcp_error_is_err() {
         assert!(mcp_text(500, &reply("x")).is_err());
         assert!(mcp_text(404, "").is_err());
+        assert!(mcp_text(307, &reply("x")).unwrap_err().contains("перенаправлени"));
         assert!(mcp_text(200, r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"rate limited"}}"#).is_err());
         let is_error = json!({"jsonrpc": "2.0", "id": 1, "result": {"isError": true, "content": [{"type": "text", "text": "bad"}]}});
         assert!(mcp_text(200, &is_error.to_string()).is_err());
@@ -315,13 +329,13 @@ mod tests {
         let (eu, ef) = spawn(vec![(200, EXA)]).await;
         let e = env(pu, eu, None);
         assert_eq!(available(&e), Err(NO_KEYLESS.to_string()));
-        let got = search(&reqwest::Client::new(), &e, CLAIM).await;
+        let got = search(&client(), &e, CLAIM).await;
         assert_eq!(got, Err(NO_KEYLESS.to_string()));
         assert_eq!((calls(&pf), calls(&ef)), (0, 0));
         // пустой ключ — не ключ
         let (pu, pf) = spawn(vec![(200, PARALLEL)]).await;
         let e = env(pu, "http://127.0.0.1:9/mcp".into(), Some((SearchService::Parallel, "  ")));
-        assert!(search(&reqwest::Client::new(), &e, CLAIM).await.is_err());
+        assert!(search(&client(), &e, CLAIM).await.is_err());
         assert_eq!(calls(&pf), 0);
     }
 
@@ -332,7 +346,7 @@ mod tests {
         let (eu, ef) = spawn(vec![(200, EXA)]).await;
         let e = env(pu, eu, None);
         assert_eq!(available(&e), Ok(()));
-        let found = search(&reqwest::Client::new(), &e, CLAIM).await.unwrap();
+        let found = search(&client(), &e, CLAIM).await.unwrap();
         assert_eq!(found.service, Some(SearchService::Exa));
         assert_eq!(found.pages.len(), 2);
         assert_eq!(found.errors.len(), 2, "две неудачные попытки Parallel: {:?}", found.errors);
@@ -360,7 +374,7 @@ mod tests {
         let empty_parallel = reply(&json!({"search_id": "s", "results": []}).to_string());
         let (pu, pf) = spawn(vec![(200, &empty_parallel)]).await;
         let (eu, ef) = spawn(vec![(200, &reply("")), (503, "busy")]).await;
-        let found = search(&reqwest::Client::new(), &env(pu, eu, None), CLAIM).await.unwrap();
+        let found = search(&client(), &env(pu, eu, None), CLAIM).await.unwrap();
         assert_eq!(found.service, None);
         assert!(found.pages.is_empty());
         assert_eq!(found.errors.len(), 4, "{:?}", found.errors);
@@ -369,7 +383,7 @@ mod tests {
 
     #[tokio::test]
     async fn own_key_goes_only_to_its_service() {
-        let client = reqwest::Client::new();
+        let client = client();
 
         // свой ключ Parallel: служба отказывает дважды, Exa не трогаем
         let (pu, pf) = spawn(vec![(500, "boom")]).await;
@@ -396,5 +410,45 @@ mod tests {
         let found = search(&client, &env(pu, eu, Some((SearchService::Parallel, "k"))), CLAIM).await.unwrap();
         assert_eq!((found.service, found.pages.len(), found.errors.len()), (Some(SearchService::Parallel), 5, 0));
         assert_eq!((calls(&pf), calls(&ef)), (1, 0));
+    }
+
+    /// Отвечает 307 на адрес `target`, считает обращения.
+    async fn spawn_redirect(target: String) -> (String, Arc<AtomicUsize>) {
+        let n = Arc::new(AtomicUsize::new(0));
+        let c = n.clone();
+        let app = Router::new().fallback(move || {
+            let (c, target) = (c.clone(), target.clone());
+            async move {
+                c.fetch_add(1, Ordering::SeqCst);
+                (StatusCode::TEMPORARY_REDIRECT, [(axum::http::header::LOCATION, target)]).into_response()
+            }
+        });
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        (format!("http://127.0.0.1:{port}/mcp"), n)
+    }
+
+    #[tokio::test]
+    async fn own_key_does_not_follow_redirect() {
+        const KEY: &str = "own-search-key-42";
+        for service in [SearchService::Parallel, SearchService::Exa] {
+            let (target_url, target) = spawn(vec![(200, PARALLEL)]).await;
+            let (redirect_url, redirects) = spawn_redirect(target_url).await;
+            let (other_url, other) = spawn(vec![(200, EXA)]).await;
+            let e = match service {
+                SearchService::Parallel => env(redirect_url, other_url, Some((service, KEY))),
+                SearchService::Exa => env(other_url, redirect_url, Some((service, KEY))),
+            };
+            let found = search(&client(), &e, CLAIM).await.unwrap();
+            assert_eq!(calls(&target), 0, "{service:?}: по перенаправлению запрос не идёт");
+            assert_eq!(calls(&other), 0, "{service:?}: другая служба не трогается");
+            assert_eq!(redirects.load(Ordering::SeqCst), 2, "{service:?}: две попытки у своей службы");
+            assert_eq!((found.service, found.pages.len(), found.errors.len()), (None, 0, 2));
+            for m in &found.errors {
+                assert!(m.contains("перенаправлени"), "{m}");
+                assert!(!m.contains(KEY) && !m.contains("127.0.0.1") && !m.contains("http"), "{m}");
+            }
+        }
     }
 }
