@@ -1,0 +1,18 @@
+[
+ ["When you’re compiling in release mode", "When you're compiling in release mode"],
+ ["“quoted” and «ёлочки»", "\"quoted\" and \"ёлочки\""],
+ ["a – b — c − d ‐ e", "a - b - c - d - e"],
+ ["wait…", "wait..."],
+ ["is deprecated and scheduled for removal in a \"\n        \"future version.", "is deprecated and scheduled for removal in a \" \"future version."],
+ ["the `**--release**` flag", "the --release flag"],
+ ["see [the docs](https://example.com/a_b) now", "see the docs now"],
+ ["max_tokens", "maxtokens"],
+ ["back\\slash", "backslash"],
+ ["A&amp;B &quot;x&quot; &#39;y&#39; &lt;tag&gt;", "A&B \"x\" 'y' <tag>"],
+ ["non&nbsp;breaking and narrow thin figure", "non breaking and narrow thin figure"],
+ ["soft­hyphen zero​width⁠joiner﻿", "softhyphen zerowidthjoiner"],
+ ["  many   spaces\n\n\tand tabs  ", "many spaces and tabs"],
+ ["Case Stays", "Case Stays"],
+ ["********************", ""],
+ ["                    ", ""]
+]

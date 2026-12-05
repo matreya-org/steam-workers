@@ -1,5 +1,6 @@
 pub mod chain;
 pub mod errors;
+pub mod facts;
 pub mod gitconnect;
 #[cfg(not(target_os = "android"))]
 pub mod gui;
