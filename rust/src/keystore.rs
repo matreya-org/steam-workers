@@ -1,9 +1,11 @@
 //! Хранилище ключа OpenRouter: системное (Связка ключей macOS, Диспетчер учётных данных Windows, Secret Service) с запасным файлом.
 //! Имена совпадают с версией на Python (служба `steam-workers`, учётная запись `openrouter`), поэтому ключ, сохранённый там, читается здесь.
+use crate::facts::env::SearchService;
 use crate::paths;
 
 const SERVICE: &str = "steam-workers";
 const ACCOUNT: &str = "openrouter";
+const SEARCH_ACCOUNT: &str = "search";
 
 fn file_only() -> bool {
     std::env::var("STEAMWORKERS_KEYSTORE").map(|v| v == "file").unwrap_or(false)
@@ -56,9 +58,70 @@ pub fn set_key(key: &str) -> anyhow::Result<String> {
     Ok(format!("файл {} (слабее системного хранилища)", f.display()))
 }
 
+/// Ключ поиска (Parallel или Exa): то же хранилище, учётная запись `search`, запасной файл `search-key`.
+/// В обоих местах JSON `{"service":"parallel"|"exa","key":"…"}`.
+pub fn get_search_key() -> Option<(SearchService, String)> {
+    #[cfg(not(target_os = "android"))]
+    if !file_only() {
+        if let Ok(e) = keyring::Entry::new(SERVICE, SEARCH_ACCOUNT) {
+            if let Some(found) = e.get_password().ok().and_then(|p| parse_search(&p)) {
+                return Some(found);
+            }
+        }
+    }
+    read_search_file(&paths::data_dir().join("search-key"))
+}
+
+pub fn set_search_key(service: SearchService, key: &str) -> anyhow::Result<()> {
+    #[cfg(not(target_os = "android"))]
+    if !file_only() {
+        let text = search_json(service, key)?;
+        if let Ok(e) = keyring::Entry::new(SERVICE, SEARCH_ACCOUNT) {
+            if e.set_password(&text).is_ok() && e.get_password().map(|p| p == text).unwrap_or(false) {
+                return Ok(());
+            }
+        }
+    }
+    paths::ensure()?;
+    write_search_file(&paths::data_dir().join("search-key"), service, key)
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SearchKey {
+    service: SearchService,
+    key: String,
+}
+
+fn search_json(service: SearchService, key: &str) -> anyhow::Result<String> {
+    let key = strip_key(key);
+    if key.is_empty() {
+        anyhow::bail!("Вставьте ключ поиска в поле и нажмите кнопку ещё раз.");
+    }
+    Ok(serde_json::to_string(&SearchKey { service, key })?)
+}
+
+fn parse_search(text: &str) -> Option<(SearchService, String)> {
+    let s: SearchKey = serde_json::from_str(text.trim()).ok()?;
+    let key = strip_key(&s.key);
+    (!key.is_empty()).then_some((s.service, key))
+}
+
+fn read_search_file(file: &std::path::Path) -> Option<(SearchService, String)> {
+    parse_search(&std::fs::read_to_string(file).ok()?)
+}
+
+fn write_search_file(file: &std::path::Path, service: SearchService, key: &str) -> anyhow::Result<()> {
+    Ok(write_private(file, &search_json(service, key)?)?)
+}
+
+/// Пробелы по краям и внутри и обрамляющие кавычки — следы копирования, в ключе их не бывает.
+fn strip_key(raw: &str) -> String {
+    raw.trim().trim_matches(|c| "\"'«»`".contains(c)).chars().filter(|c| !c.is_whitespace()).collect()
+}
+
 /// Ключ OpenRouter: начинается с `sk-or-v1-`; пробелы и кавычки убираются.
 pub fn clean_key(raw: &str) -> Result<String, String> {
-    let k: String = raw.trim().trim_matches(|c| "\"'«»`".contains(c)).chars().filter(|c| !c.is_whitespace()).collect();
+    let k = strip_key(raw);
     if k.is_empty() {
         return Err("Вставьте ключ в поле и нажмите кнопку ещё раз.".into());
     }
@@ -85,5 +148,28 @@ mod tests {
         assert!(clean_key("sk-proj-abc").unwrap_err().contains("другого сервиса"));
         assert!(clean_key("sk-or-v1-abc").unwrap_err().contains("не целиком"));
         assert!(clean_key("").is_err());
+    }
+
+    #[test]
+    fn search_key_roundtrip_in_file_store() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("search-key");
+        assert_eq!(read_search_file(&f), None);
+        write_search_file(&f, SearchService::Exa, "  \"abc-123-def\"\n").unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+        assert_eq!(saved, serde_json::json!({"service": "exa", "key": "abc-123-def"}));
+        assert_eq!(read_search_file(&f), Some((SearchService::Exa, "abc-123-def".to_string())));
+        write_search_file(&f, SearchService::Parallel, "par key 9").unwrap();
+        assert_eq!(read_search_file(&f), Some((SearchService::Parallel, "parkey9".to_string())));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        assert!(write_search_file(&f, SearchService::Exa, "  ").is_err());
+        std::fs::write(&f, "{\"service\":\"google\",\"key\":\"x\"}").unwrap();
+        assert_eq!(read_search_file(&f), None);
+        std::fs::write(&f, "{\"service\":\"exa\",\"key\":\"\"}").unwrap();
+        assert_eq!(read_search_file(&f), None);
     }
 }
