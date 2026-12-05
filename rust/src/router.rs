@@ -284,6 +284,49 @@ impl Refusal {
     }
 }
 
+/// Одно событие потока (текст между пустыми строками).
+enum Event {
+    /// Только комментарии-«пинги» (например, OPENROUTER PROCESSING) или нет строк `data:`.
+    Skip,
+    /// `data: [DONE]`.
+    Done,
+    /// Ошибка внутри потока: исходные данные события.
+    Error(String),
+    Data(Value),
+    /// Данные есть, но это не JSON.
+    Garbled,
+}
+
+fn parse_event(ev: &str) -> Event {
+    let mut data = String::new();
+    let mut has = false;
+    for line in ev.lines() {
+        if line.starts_with(':') {
+            continue;
+        }
+        if let Some(d) = line.strip_prefix("data:") {
+            has = true;
+            data.push_str(d.trim_start());
+        }
+    }
+    if !has {
+        return Event::Skip;
+    }
+    if data.trim() == "[DONE]" {
+        return Event::Done;
+    }
+    match serde_json::from_str::<Value>(&data) {
+        Ok(v) if v.get("error").is_some() || v.get("type").and_then(|t| t.as_str()) == Some("error") => Event::Error(data),
+        Ok(v) => Event::Data(v),
+        Err(_) => Event::Garbled,
+    }
+}
+
+/// Текст отказа для ошибки внутри потока.
+fn stream_error(data: &str) -> String {
+    format!("ошибка в потоке: {}", data.chars().take(120).collect::<String>())
+}
+
 /// Читает начало потока, пока не придёт первое настоящее событие. Ошибка внутри потока считается отказом модели.
 fn verdict(buf: &[u8]) -> Option<Result<(), Refusal>> {
     let text = String::from_utf8_lossy(buf).replace("\r\n", "\n");
@@ -291,28 +334,11 @@ fn verdict(buf: &[u8]) -> Option<Result<(), Refusal>> {
     while let Some(pos) = rest.find("\n\n") {
         let ev = &rest[..pos];
         rest = &rest[pos + 2..];
-        let mut data = String::new();
-        let mut has = false;
-        for line in ev.lines() {
-            if line.starts_with(':') {
-                continue; // комментарий-«пинг» (например, OPENROUTER PROCESSING)
-            }
-            if let Some(d) = line.strip_prefix("data:") {
-                has = true;
-                data.push_str(d.trim_start());
-            }
-        }
-        if !has {
-            continue;
-        }
-        if data.trim() == "[DONE]" {
-            return Some(Ok(()));
-        }
-        return Some(match serde_json::from_str::<Value>(&data) {
-            Ok(v) if v.get("error").is_some() || v.get("type").and_then(|t| t.as_str()) == Some("error") => {
-                Err(Refusal { reason: format!("ошибка в потоке: {}", data.chars().take(120).collect::<String>()), limit: ratelimit::classify_embedded(&data) })
-            }
-            _ => Ok(()),
+        return Some(match parse_event(ev) {
+            Event::Skip => continue,
+            Event::Error(data) => Err(Refusal { reason: stream_error(&data), limit: ratelimit::classify_embedded(&data) }),
+            // неразборчивое событие здесь пропускается дальше, как и раньше
+            Event::Done | Event::Data(_) | Event::Garbled => Ok(()),
         });
     }
     let t = text.trim_start();
@@ -718,33 +744,20 @@ async fn read_stream(r: Response, end: tokio::time::Instant) -> Result<(String, 
     if done || finish.is_some() { Ok((text, finish)) } else { Err(Streamed::Broken(BROKEN.into())) }
 }
 
-/// Одно событие потока. `Ok(true)` — пришёл `[DONE]`.
+/// Одно событие потока «Бум Бум». `Ok(true)` — пришёл `[DONE]`.
 fn stream_event(ev: &[u8], text: &mut String, finish: &mut Option<String>) -> Result<bool, Streamed> {
-    let ev = String::from_utf8_lossy(ev);
-    let mut data = String::new();
-    let mut has = false;
-    for line in ev.lines() {
-        if line.starts_with(':') {
-            continue;
+    let v = match parse_event(&String::from_utf8_lossy(ev)) {
+        Event::Skip => return Ok(false),
+        Event::Done => return Ok(true),
+        Event::Garbled => return Err(Streamed::Broken("неразборчивый поток".into())),
+        Event::Error(data) => {
+            return Err(match ratelimit::classify_embedded(&data) {
+                Some(l) => Streamed::Limit(l),
+                None => Streamed::Broken(stream_error(&data)),
+            });
         }
-        if let Some(d) = line.strip_prefix("data:") {
-            has = true;
-            data.push_str(d.trim_start());
-        }
-    }
-    if !has {
-        return Ok(false);
-    }
-    if data.trim() == "[DONE]" {
-        return Ok(true);
-    }
-    let v: Value = serde_json::from_str(&data).map_err(|_| Streamed::Broken("неразборчивый поток".into()))?;
-    if v.get("error").is_some() || v.get("type").and_then(|t| t.as_str()) == Some("error") {
-        return Err(match ratelimit::classify_embedded(&data) {
-            Some(l) => Streamed::Limit(l),
-            None => Streamed::Broken(format!("ошибка в потоке: {}", data.chars().take(120).collect::<String>())),
-        });
-    }
+        Event::Data(v) => v,
+    };
     let c = &v["choices"][0];
     if let Some(t) = c["delta"]["content"].as_str() {
         text.push_str(t);
@@ -797,6 +810,12 @@ mod tests {
         FactsBrokenOnce,
         /// одно событие, потом тишина
         FactsHang,
+        /// хорошее событие, потом отказ 429 аккаунта внутри потока
+        FactsThenAccount429,
+        /// хорошее событие, потом обычная ошибка внутри потока
+        FactsThenError,
+        /// хорошее событие, потом событие с данными не в JSON
+        FactsThenGarbled,
     }
 
     struct Fake {
@@ -883,6 +902,14 @@ mod tests {
                 } else {
                     chunked(FACTS_SSE, 5)
                 }
+            }
+            B::FactsThenAccount429 | B::FactsThenError | B::FactsThenGarbled => {
+                let tail = match b {
+                    B::FactsThenAccount429 => r#"{"error":{"code":429,"message":"Rate limit exceeded: free-models-per-min. "}}"#,
+                    B::FactsThenError => r#"{"error":{"code":502,"message":"upstream died"}}"#,
+                    _ => "{\"choices\":[{\"delta\":{\"content\":\"сло",
+                };
+                sse(format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"начало\"}}}}]}}\n\ndata: {}\n\ndata: [DONE]\n\n", tail))
             }
             B::FactsHang => {
                 let first = futures_util::stream::iter(vec![Ok::<Bytes, std::io::Error>(Bytes::from_static(b"data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n"))]);
@@ -1470,5 +1497,37 @@ mod tests {
         let l = ledger_lines(r._dir.path());
         assert_eq!(l.len(), 1);
         assert_eq!(l[0]["job"], "router");
+    }
+
+    // отказы посреди потока, после первого хорошего события
+    #[tokio::test]
+    async fn facts_mid_stream_refusals() {
+        // лимит аккаунта: сразу стоп, без второй попытки и без паузы модели
+        let e = facts_env(vec![("m:free", B::FactsThenAccount429)], false).await;
+        assert_eq!(ask(&e, "m:free", &quick()).await, Err(CallFail::AccountLimit));
+        assert_eq!(sent(&e), 1);
+        let st = e.inner.cfg.store.load();
+        assert!(st.cooldown.is_empty() && st.fails.is_empty(), "{:?} {:?}", st.cooldown, st.fails);
+        assert_eq!(ledger_lines(e.dir.path())[0]["ok"], json!(false));
+        // обычная ошибка: ещё одна попытка, неудача отмечена, начало ответа не выдаётся
+        let e = facts_env(vec![("m:free", B::FactsThenError)], false).await;
+        let why = failed(&ask(&e, "m:free", &quick()).await);
+        assert!(why.starts_with("ошибка в потоке") && why.contains("upstream died"), "{why}");
+        assert_eq!(sent(&e), 2);
+        assert!(e.inner.cfg.store.load().cooldown.contains_key("m:free"));
+        // неразборчивое событие: молча не пропускается, ещё одна попытка
+        let e = facts_env(vec![("m:free", B::FactsThenGarbled)], false).await;
+        assert_eq!(failed(&ask(&e, "m:free", &quick()).await), "неразборчивый поток");
+        assert_eq!(sent(&e), 2);
+        assert!(e.inner.cfg.store.load().cooldown.contains_key("m:free"));
+    }
+
+    #[test]
+    fn verdict_still_lets_a_garbled_first_event_through() {
+        assert!(matches!(verdict(b"data: {oops\n\n"), Some(Ok(()))), "поведение handle не меняется");
+        assert!(verdict(b": ping\n\n").is_none());
+        assert!(matches!(verdict(b"data: [DONE]\n\n"), Some(Ok(()))));
+        let r = verdict(b"data: {\"error\":{\"message\":\"x\"}}\n\n");
+        assert!(matches!(&r, Some(Err(f)) if f.reason == "ошибка в потоке: {\"error\":{\"message\":\"x\"}}" && f.limit.is_none()));
     }
 }
