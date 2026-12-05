@@ -15,6 +15,10 @@ path = "src/main.rs"
 name = "steam-workers-gui"
 path = "src/bin/gui.rs"
 
+[features]
+# Поиск без своего ключа (бесплатные Parallel и Exa); по умолчанию выключен.
+keyless-search = []
+
 [profile.release]
 opt-level = "s"
 lto = "thin"

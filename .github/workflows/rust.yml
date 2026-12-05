@@ -23,3 +23,6 @@ jobs:
       - name: cargo test
         working-directory: rust
         run: cargo test --locked
+      - name: cargo test (keyless-search)
+        working-directory: rust
+        run: cargo test --locked --features keyless-search

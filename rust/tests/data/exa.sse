@@ -1,0 +1,3 @@
+event: message
+data: {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "Title: Tide clock handbook\nURL: https://handbook.example.net/tide-clock\nPublished: 2026-03-14T00:00:00.000Z\nAuthor: N/A\nHighlights:\nThe tide clock rewinds itself every twelve hours and twenty-five minutes.\nIts brass hand follows the moon.\n\n---\nTitle: Lighthouse keepers' forum\nURL: http://forum.example.com/t/42\nPublished: 2025-11-02T00:00:00.000Z\nAuthor: keeper\nHighlights:\n  A keeper says the tide clock needs oil once a year.  \n\n---\nTitle: Page without highlights\nURL: https://nohighlights.example.org/\nPublished: 2026-01-01T00:00:00.000Z\nAuthor: N/A\n"}]}}
+
