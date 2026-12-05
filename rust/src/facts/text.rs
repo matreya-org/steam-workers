@@ -43,7 +43,11 @@ fn named_entity(name: &str) -> Option<char> {
 
 /// Разбирает сущность в начале `s` (после `&`): возвращает символ и длину разобранного (включая `;`).
 fn entity(s: &str) -> Option<(char, usize)> {
-    let semi = s.find(';').filter(|&i| i < 40)?;
+    let mut end = s.len().min(40);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    let semi = s[..end].find(';')?;
     let body = &s[..semi];
     let ch = if let Some(num) = body.strip_prefix('#') {
         let (digits, radix) = match num.strip_prefix(['x', 'X']) {
@@ -203,5 +207,13 @@ mod tests {
         assert!(quote_ok("привет мир и ещё много слов", t));
         let long = format!("{}\n{}", t.repeat(120), "& привет мир и ещё много слов тут");
         assert!(select("ivan", &long).chars().count() <= EXCERPT_LIMIT);
+    }
+
+    #[test]
+    fn entity_window_is_forty_bytes() {
+        let at39 = format!("a &#{}65; b", "0".repeat(36)); // ';' на байте 39 после '&'
+        assert_eq!(norm(&at39), "a A b");
+        let at40 = format!("a &#{}65; b", "0".repeat(37)); // ';' на байте 40: вне окна
+        assert_eq!(norm(&at40), at40);
     }
 }
