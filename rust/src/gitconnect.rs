@@ -6,9 +6,9 @@ use crate::{openrouter, paths};
 use serde_json::{json, Value};
 use std::time::Duration;
 
-/// Идентификаторы приложения Steam Workers на сайтах. Это не секреты. Пока пусто, вход по кнопке скрыт.
-const GITHUB_CLIENT_ID: &str = "";
-const GITLAB_CLIENT_ID: &str = "";
+/// Идентификаторы приложения Steam Workers на сайтах. Это не секреты. Если пусто, вход по кнопке скрыт.
+const GITHUB_CLIENT_ID: &str = "Ov23lib72ryYmrXP8uUU";
+const GITLAB_CLIENT_ID: &str = "ebd041da4e83c5ef2d5aea50919ea04ceb71e8b1d7be243b8d40917990b44de9";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Host {
