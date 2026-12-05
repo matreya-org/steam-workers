@@ -14,7 +14,6 @@ import android.os.Bundle
 import android.system.Os
 import android.system.OsConstants
 import android.view.View
-import android.view.WindowInsets
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -46,6 +45,9 @@ class DiagActivity : Activity() {
             textSize = 12f
             setTextIsSelectable(true)
         }
+        fun section(title: String) {
+            root.addView(label(title, 15f, Palette.light, bold = true).apply { setPadding(0, dp(16), 0, dp(6)) })
+        }
         fun button(text: String, action: () -> Unit) {
             root.addView(Button(this).apply {
                 this.text = text
@@ -53,6 +55,9 @@ class DiagActivity : Activity() {
                 setOnClickListener { action() }
             })
         }
+        button("Копировать журнал") { copyLog() }
+        button("Поделиться журналом") { shareLog() }
+        section("Проверки")
         button("Запустить всё (1-4)") { runAll() }
         button("1. HTTPS из Rust (встроенные сертификаты)") { thread { checkHttps() } }
         button("2. Локальный сервер: Rust к самому себе") { thread { checkRustLoopback() } }
@@ -60,11 +65,14 @@ class DiagActivity : Activity() {
         button("4. Вставка из буфера обмена") { checkClipboard() }
         button("5. Открыть браузер (Intent)") { openBrowser() }
         button("6. Проверка перехвата паники") { log("паника: " + Native.testPanic()) }
+        section("Фоновая служба")
         button("7. Служба: старт") { startDiagService() }
         button("8. Служба: что с ней сейчас") { thread { serviceStatus() } }
         button("9. Служба: стоп") { startService(Intent(this, DiagService::class.java).setAction(DiagService.ACTION_STOP)) }
+        section("Программы на телефоне")
         button("10. Запуск бинарника (nativeLibraryDir и filesDir)") { thread { checkExec() } }
         button("11. Bun (официальный) из nativeLibraryDir") { thread { checkBun() } }
+        section("Вход и движок")
         button("12. Войти через OpenRouter") { thread { signIn() } }
         button("13. Движок: старт (роутер + OpenCode)") { startEngine() }
         button("14. Движок: что сейчас") { log("движок: ${EngineService.status}, работает: ${EngineService.running}") }
@@ -72,16 +80,11 @@ class DiagActivity : Activity() {
         button("16. Движок: стоп") { startService(Intent(this, EngineService::class.java).setAction(EngineService.ACTION_STOP)) }
         button("17. Сеть программы-роутера (net-test)") { thread { netTest() } }
         button("18. bun и bunx по короткому имени (оболочка)") { thread { checkBunLink() } }
-        button("Копировать журнал") { copyLog() }
-        button("Поделиться журналом") { shareLog() }
+        section("Журнал")
         root.addView(logView)
         scroll.addView(root)
         setContentView(scroll)
-        scroll.setOnApplyWindowInsetsListener { v, insets ->
-            val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            v.setPadding(b.left, b.top, b.right, b.bottom)
-            insets
-        }
+        scroll.padForSystemBars()
         header()
     }
 
@@ -285,14 +288,21 @@ class DiagActivity : Activity() {
         if (port != null) log("   Служба отвечает на порту $port: " + Native.selfConnect(port))
     }
 
+    /** Весь сохранённый журнал (а не только то, что на экране после поворота) и состояние движка. */
+    private fun savedLog(): String {
+        val saved = File(filesDir, "diag.log").takeIf { it.exists() }?.readText()?.takeLast(60_000) ?: ""
+        val engine = File(filesDir, "engine.log").takeIf { it.exists() }?.readText()?.takeLast(8_000) ?: ""
+        return "$saved\n--- движок: ${EngineService.status}\n$engine"
+    }
+
     private fun copyLog() {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("журнал", logView.text))
+        cm.setPrimaryClip(ClipData.newPlainText("журнал", savedLog()))
         log("журнал скопирован в буфер обмена")
     }
 
     private fun shareLog() {
-        val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, logView.text.toString())
+        val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, savedLog())
         startActivity(Intent.createChooser(i, "Поделиться журналом"))
     }
 }

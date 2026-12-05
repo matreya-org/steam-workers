@@ -3,96 +3,107 @@ package org.steamworkers.diag
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
-import android.view.WindowInsets
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
-import kotlin.concurrent.thread
 
-/** Главный экран: одна главная кнопка. Вход, запуск движка и открытие OpenCode выполняются по порядку. */
+/**
+ * Главный экран: одна главная кнопка. Всё, что меняется, берётся из [Flows] и [EngineService] и перерисовывается в
+ * [render]: вход, запуск движка и открытие OpenCode идут по порядку.
+ */
 class MainActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
-    private lateinit var keyLine: TextView
-    private lateinit var engineLine: TextView
-    private lateinit var note: TextView
-    private lateinit var primary: Button
-    @Volatile private var busy = false
-    @Volatile private var gitBusy = false
-    private var gitConnecting = ""
-    private var git: Map<String, Engine.Git> = emptyMap()
-    private val gitButtons = mutableMapOf<String, Button>()
-    private val gitHosts = listOf("github" to "GitHub", "gitlab" to "GitLab")
+    private val tick = object : Runnable {
+        override fun run() {
+            render()
+            ui.postDelayed(this, 500)
+        }
+    }
 
-    private val bg = Color.parseColor("#1B1B1B")
-    private val card = Color.parseColor("#262626")
-    private val accent = Color.parseColor("#005C80")
+    private lateinit var keyValue: TextView
+    private lateinit var engineValue: TextView
+    private lateinit var changeKey: Button
+    private lateinit var stop: Button
+    private lateinit var progress: ProgressBar
+    private lateinit var steps: TextView
+    private lateinit var primary: Button
+    private lateinit var signInActions: LinearLayout
+    private lateinit var note: TextView
+    private lateinit var preview: Button
+    private lateinit var previewHint: TextView
+    private lateinit var gitHeader: TextView
+    private val gitRows = mutableMapOf<String, GitRow>()
+    private val gitHosts = listOf("github" to "GitHub", "gitlab" to "GitLab")
+    /** Служба, карточку кода которой уже прокрутили на глаза. */
+    private var scrolledTo = ""
+
+    private class GitRow(val box: View, val value: TextView, val action: Button, val panel: View, val hint: TextView, val code: TextView, val copy: Button, val open: Button)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = bg
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(20))
+        val col = column(padding = 20)
+        col.addView(label("Steam Workers", 26f, bold = true))
+        col.addView(label("Напишите словами, что нужно, и нейросеть напишет код прямо на телефоне. Нейросети бесплатные и меняются сами.", 15f, Palette.muted), row(top = 6))
+
+        val card = column(padding = 14, fill = Palette.card)
+        changeKey = styledButton("Сменить вход", ButtonKind.TEXT) { Flows.signInOpenRouter(this); render() }
+        stop = styledButton("Выключить", ButtonKind.TEXT) { stopEngine() }
+        keyValue = label("", 16f)
+        engineValue = label("", 16f)
+        card.addView(statusRow("Ключ OpenRouter", keyValue, changeKey))
+        card.addView(statusRow("OpenCode", engineValue, stop), row(top = 10))
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true }
+        card.addView(progress, row(top = 6))
+        col.addView(card, row(top = 18))
+
+        steps = label(
+            "1. Нажмите кнопку ниже: откроется сайт OpenRouter (на английском).\n" +
+                "2. Войдите и нажмите «Authorize». Лимит $0.5 уже стоит, не меняйте его: это защита от списаний. Карта не нужна.\n" +
+                "3. Вернитесь сюда: OpenCode откроется сам.", 14f, Palette.muted)
+        col.addView(steps, row(top = 16))
+
+        primary = styledButton("Открыть OpenCode", ButtonKind.FILLED) { onPrimary() }.apply { textSize = 18f }
+        col.addView(primary, row(top = 16, height = 64))
+
+        signInActions = LinearLayout(this).apply {
+            addView(styledButton("Открыть страницу снова", ButtonKind.OUTLINED) {
+                if (Flows.openRouterUrl.isNotEmpty()) Flows.openBrowser(this@MainActivity, Flows.openRouterUrl)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(styledButton("Отменить", ButtonKind.TEXT) { Flows.cancelOpenRouter() })
         }
-        col.addView(text("Steam Workers", 28f, Color.WHITE, bold = true))
-        col.addView(text("OpenCode на вашем телефоне с бесплатными нейросетями. Нейросеть выбирается и меняется сама.", 15f, Color.parseColor("#B8B8B8"), top = 6))
-        col.addView(text("Лучше всего подходит для сайтов и исходного кода приложений Android: сайт сразу виден в предпросмотре. Собрать приложение Android на самом телефоне нельзя.", 14f, Color.parseColor("#8FB8CC"), top = 8))
+        col.addView(signInActions, row(top = 8))
 
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(card)
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-        }
-        keyLine = text("", 16f, Color.WHITE)
-        engineLine = text("", 16f, Color.WHITE, top = 8)
-        box.addView(keyLine)
-        box.addView(engineLine)
-        col.addView(box, lp(top = 20))
+        note = label("", 14f)
+        col.addView(note, row(top = 10))
+        col.addView(label("Всё, что вы пишете нейросети, уходит бесплатным сервисам, и они могут это хранить. Не вводите пароли, личные данные и чужие секреты.", 13f, Palette.quiet), row(top = 10))
 
-        primary = button("Открыть OpenCode", accent) { onPrimary() }
-        col.addView(primary, lp(top = 20, h = 64))
-        col.addView(button("Предпросмотр сайта", card) {
-            if (EngineService.running) startActivity(Intent(this, PreviewActivity::class.java))
-            else setNote("Сначала откройте OpenCode: предпросмотр работает вместе с движком.")
-        }, lp(top = 10))
-        col.addView(button("Остановить движок", card) {
-            startService(Intent(this, EngineService::class.java).setAction(EngineService.ACTION_STOP))
-        }, lp(top = 10))
-        col.addView(button("Войти в OpenRouter заново", card) { thread { signInFlow(force = true) } }, lp(top = 10))
-        for ((host, title) in gitHosts) {
-            val b = button("Подключить $title", card) { onGit(host, title) }
-            b.visibility = View.GONE // показываем, когда программа подтвердит, что вход настроен
-            gitButtons[host] = b
-            col.addView(b, lp(top = 10))
-        }
+        preview = styledButton("Предпросмотр сайта", ButtonKind.OUTLINED) { startActivity(Intent(this, PreviewActivity::class.java)) }
+        col.addView(preview, row(top = 20))
+        previewHint = label("Сначала нажмите «Открыть OpenCode».", 13f, Palette.quiet)
+        col.addView(previewHint, row(top = 4))
+        col.addView(label("Лучше всего получаются сайты и код приложений Android. Сайт сразу виден в предпросмотре, а собрать APK на самом телефоне нельзя.", 13f, Palette.light), row(top = 10))
 
-        note = text("", 14f, Color.parseColor("#FFC878"), top = 16)
-        col.addView(note)
-        col.addView(text("Важно. Всё, что вы пишете нейросети, уходит бесплатным сервисам, и они могут это хранить. Не вводите пароли, личные данные и чужие секреты.", 13f, Color.parseColor("#9A9A9A"), top = 16))
-        col.addView(button("Для опытных: диагностика", Color.TRANSPARENT) { startActivity(Intent(this, DiagActivity::class.java)) }, lp(top = 12))
+        gitHeader = label("GitHub и GitLab · необязательно", 15f, bold = true)
+        col.addView(gitHeader, row(top = 26))
+        for ((host, title) in gitHosts) col.addView(gitRow(host, title), row(top = 8))
 
-        val scroll = ScrollView(this).apply { setBackgroundColor(bg); addView(col) }
+        col.addView(styledButton("Для опытных: диагностика", ButtonKind.TEXT) { startActivity(Intent(this, DiagActivity::class.java)) }, row(top = 20))
+
+        val scroll = ScrollView(this).apply { setBackgroundColor(Palette.bg); addView(col) }
         setContentView(scroll)
-        scroll.setOnApplyWindowInsetsListener { v, insets ->
-            val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            v.setPadding(b.left, b.top, b.right, b.bottom)
-            insets
-        }
+        scroll.padForSystemBars()
 
         if (!getSharedPreferences("sw", MODE_PRIVATE).getBoolean("privacy_ok", false)) {
             AlertDialog.Builder(this)
@@ -109,166 +120,206 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        tick()
-        refreshGit()
-    }
-
-    private fun refreshGit() {
-        if (gitBusy) return // на кнопке сейчас код входа
-        thread {
-            val states = Engine.gitStates(this)
-            runOnUiThread {
-                git = states
-                for ((host, title) in gitHosts) {
-                    val state = states[host]
-                    gitButtons[host]?.apply {
-                        visibility = if (state != null && (state.ready || state.login != null)) View.VISIBLE else View.GONE
-                        text = state?.login?.let { "$title: $it · изменить" } ?: "Подключить $title"
-                    }
-                }
-            }
-        }
-    }
-
-    private fun onGit(host: String, title: String) {
-        if (gitBusy) {
-            if (host == gitConnecting) Engine.cancelGit()
-            else setNote("Сначала закончите или отмените вход на другом сайте.")
-            return
-        }
-        val login = git[host]?.login
-        if (login != null) {
-            AlertDialog.Builder(this)
-                .setTitle("$title: $login")
-                .setMessage("Сменить аккаунт: ${otherAccountHint(host)}\n\nОтключить: приложение забудет доступ. Полностью отозвать его можно в настройках $title.")
-                .setPositiveButton("Сменить аккаунт") { _, _ ->
-                    thread {
-                        Engine.disconnectGit(this, host)
-                        runOnUiThread { if (!gitBusy) startGitSignIn(host, title) }
-                    }
-                }
-                .setNeutralButton("Отключить") { _, _ -> thread { Engine.disconnectGit(this, host); refreshGit() } }
-                .setNegativeButton("Закрыть", null)
-                .show()
-            return
-        }
-        startGitSignIn(host, title)
-    }
-
-    private fun otherAccountHint(host: String) =
-        if (host == "github") "на странице GitHub нажмите «Use a different account»."
-        else "сначала выйдите из GitLab в браузере, иначе войдёт тот же аккаунт."
-
-    private fun startGitSignIn(host: String, title: String) {
-        gitBusy = true
-        gitConnecting = host
-        setNote("Получаю код для входа в $title…")
-        gitButtons[host]?.text = "Отменить вход в $title"
-        thread {
-            // пока открыт браузер, служба переднего плана сохраняет приложению доступ в сеть
-            try { startForegroundService(Intent(this, DiagService::class.java)) } catch (_: Throwable) {}
-            val error = Engine.connectGit(this, host,
-                onCode = { code -> runOnUiThread {
-                    (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("code", code))
-                    gitButtons[host]?.text = "Код $code · отменить вход"
-                    note.text = "Код $code скопирован. Вставьте его на сайте $title, если он спросит, и подтвердите доступ. Другой аккаунт: ${otherAccountHint(host)}"
-                    Toast.makeText(this, "Код $code скопирован", Toast.LENGTH_LONG).show()
-                } },
-                onUrl = { url -> runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Throwable) { note.text = "Не удалось открыть браузер. Адрес: $url" } } })
-            startService(Intent(this, DiagService::class.java).setAction(DiagService.ACTION_STOP))
-            setNote(error ?: "$title подключён. Скажите нейросети: «выложи проект в $title».")
-            gitBusy = false
-            refreshGit()
-        }
+        Flows.refreshGit(this)
+        ui.removeCallbacks(tick)
+        tick.run()
     }
 
     override fun onPause() {
-        ui.removeCallbacksAndMessages(null)
+        ui.removeCallbacks(tick)
         super.onPause()
     }
 
-    private fun tick() {
-        val has = Engine.hasKey(this)
-        val last = Engine.lastSignIn(this)
-        keyLine.text = if (last.startsWith("NOLIMIT")) "Ключ OpenRouter: без лимита расходов, не используется. Войдите заново"
-        else if (!has) "Ключ OpenRouter: нет, нужен вход"
-        else "Ключ OpenRouter: есть, лимит расходов $0.5"
-        engineLine.text = "Движок: " + EngineService.status
-        primary.text = when {
-            busy -> "Подождите…"
-            !has -> "Войти и открыть OpenCode"
-            else -> "Открыть OpenCode"
+    private fun statusRow(title: String, value: TextView, action: Button): LinearLayout {
+        val line = LinearLayout(this)
+        line.orientation = LinearLayout.HORIZONTAL
+        line.gravity = Gravity.CENTER_VERTICAL
+        val texts = column()
+        texts.addView(label(title, 13f, Palette.quiet))
+        texts.addView(value)
+        line.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        line.addView(action)
+        return line
+    }
+
+    private fun gitRow(host: String, title: String): View {
+        val box = column(padding = 14, fill = Palette.card)
+        val value = label("", 14f, Palette.quiet)
+        val action = styledButton("Подключить", ButtonKind.TEXT) { onGit(host, title) }
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.HORIZONTAL
+        head.gravity = Gravity.CENTER_VERTICAL
+        val texts = column()
+        texts.addView(label(title, 16f))
+        texts.addView(value)
+        head.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(action)
+        box.addView(head)
+
+        // карточка входа по коду
+        val panel = column()
+        val hint = label("", 14f, Palette.muted)
+        val code = label("", 30f, bold = true)
+        code.typeface = Typeface.MONOSPACE
+        code.setTextIsSelectable(true)
+        code.gravity = Gravity.CENTER_HORIZONTAL
+        val copy = styledButton("Скопировать код", ButtonKind.OUTLINED) { Flows.gitFlow?.code?.takeIf { it.isNotEmpty() }?.let { Flows.copy(this, it) } }
+        val open = styledButton("Открыть страницу", ButtonKind.OUTLINED) { Flows.gitFlow?.url?.takeIf { it.isNotEmpty() }?.let { Flows.openBrowser(this, it) } }
+        panel.addView(code, row(top = 8))
+        panel.addView(hint, row(top = 6))
+        panel.addView(open, row(top = 10))
+        panel.addView(copy, row(top = 8))
+        panel.addView(styledButton("Отменить вход", ButtonKind.TEXT) { Flows.cancelGit() }, row(top = 4))
+        box.addView(panel)
+
+        gitRows[host] = GitRow(box, value, action, panel, hint, code, copy, open)
+        return box
+    }
+
+    private fun onGit(host: String, title: String) {
+        val login = Flows.git?.get(host)?.login
+        if (login == null) {
+            Flows.connectGit(this, host, title)
+            render()
+            return
         }
-        primary.isEnabled = !busy
-        ui.postDelayed({ tick() }, 1000)
+        val other = if (host == "github") "на странице GitHub нажмите «Use a different account»."
+        else "сначала выйдите из GitLab в браузере, иначе войдёт тот же аккаунт."
+        AlertDialog.Builder(this)
+            .setTitle("$title: $login")
+            .setMessage("Сменить аккаунт: нынешний вход забудется сразу; $other\n\nОтключить: приложение забудет доступ. Полностью отозвать его можно в настройках $title.")
+            .setPositiveButton("Сменить аккаунт") { _, _ -> Flows.disconnectGit(this, host, title, signInAgain = true) }
+            .setNeutralButton("Отключить") { _, _ -> Flows.disconnectGit(this, host, title, signInAgain = false) }
+            .setNegativeButton("Закрыть", null)
+            .show()
     }
 
     private fun onPrimary() {
-        if (busy) return
-        thread { flow() }
+        Flows.wantAgent = true
+        Flows.engineAsked = false
+        Flows.note = null
+        if (!Engine.hasKey(this)) Flows.signInOpenRouter(this)
+        render()
     }
 
-    private fun setNote(s: String) = runOnUiThread { note.text = s }
+    private fun stopEngine() {
+        Flows.wantAgent = false
+        startService(Intent(this, EngineService::class.java).setAction(EngineService.ACTION_STOP))
+    }
 
-    private fun signInFlow(force: Boolean): Boolean {
-        if (busy) return false
-        if (!force && Engine.hasKey(this)) return true
-        busy = true
-        try {
-            setNote("Откроется сайт OpenRouter: войдите и нажмите Authorize, потом вернитесь сюда.")
-            // пока открыт браузер, приложение в фоне: служба переднего плана сохраняет доступ в сеть
-            try { startForegroundService(Intent(this, DiagService::class.java)) } catch (_: Throwable) {}
-            var noLimit = false
-            val ok = Engine.signIn(this,
-                onUrl = { url -> runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Throwable) { setNote("Не удалось открыть браузер.") } } },
-                onLine = { if (it.startsWith("NOLIMIT")) noLimit = true })
-            startService(Intent(this, DiagService::class.java).setAction(DiagService.ACTION_STOP))
-            setNote(when {
-                ok -> ""
-                noLimit -> "Ключ без лимита расходов не сохранён. Войдите ещё раз и не меняйте лимит $0.5 на сайте OpenRouter."
-                else -> "Вход не удался. Нажмите кнопку ещё раз."
-            })
-            return ok
-        } finally {
-            busy = false
+    /** Доводит «Открыть OpenCode» до конца: вызывается только пока экран на виду, поэтому окно из фона не открывается. */
+    private fun continueToAgent(hasKey: Boolean) {
+        if (!Flows.wantAgent || Flows.openRouterBusy || !hasKey) return
+        if (EngineService.phase == EnginePhase.RUNNING) {
+            Flows.wantAgent = false
+            startActivity(Intent(this, WebActivity::class.java))
+        } else if (!Flows.engineAsked) {
+            Flows.engineAsked = true
+            EngineService.clearProblem()
+            startForegroundService(Intent(this, EngineService::class.java))
+        } else if (EngineService.phase == EnginePhase.FAILED) {
+            Flows.wantAgent = false
         }
     }
 
-    private fun flow() {
-        if (!Engine.hasKey(this) && !signInFlow(force = false)) return
-        busy = true
-        try {
-            if (!EngineService.running) {
-                setNote("Запускаю движок…")
-                EngineService.status = "запускается" // иначе цикл ниже примет ошибку прошлого запуска за нынешнюю
-                startForegroundService(Intent(this, EngineService::class.java))
-                val deadline = System.currentTimeMillis() + 100_000
-                while (!EngineService.running && System.currentTimeMillis() < deadline) {
-                    if (EngineService.status.startsWith("роутер не запустился") || EngineService.status.startsWith("OpenCode завершился") || EngineService.status.startsWith("ошибка")) break
-                    Thread.sleep(500)
+    private fun render() {
+        val hasKey = Engine.hasKey(this)
+        val noLimit = Engine.lastSignIn(this).startsWith("NOLIMIT")
+        val phase = EngineService.phase
+        val starting = phase == EnginePhase.STARTING
+        val signingIn = Flows.openRouterBusy
+
+        keyValue.text = when {
+            noLimit -> "без лимита, не используется"
+            hasKey -> "есть · лимит $0.5"
+            else -> "нет, нужен вход"
+        }
+        changeKey.visibility = shown(hasKey && !signingIn)
+        changeKey.isEnabled = Flows.gitFlow == null
+        engineValue.text = when (phase) {
+            EnginePhase.STOPPED -> "выключен"
+            EnginePhase.STARTING -> "включается…"
+            EnginePhase.RUNNING -> "готов"
+            EnginePhase.FAILED -> "не включился"
+        }
+        engineValue.setTextColor(
+            when (phase) {
+                EnginePhase.RUNNING -> Palette.ok
+                EnginePhase.FAILED -> Palette.error
+                else -> Color.WHITE
+            })
+        stop.visibility = shown(starting || phase == EnginePhase.RUNNING)
+        progress.visibility = shown(starting || signingIn)
+        steps.visibility = shown(!hasKey)
+
+        primary.text = when {
+            signingIn -> "Жду вход на сайте…"
+            starting -> "Подождите…"
+            !hasKey -> "Войти и открыть OpenCode"
+            else -> "Открыть OpenCode"
+        }
+        primary.isEnabled = !signingIn && !starting && (hasKey || Flows.gitFlow == null)
+        signInActions.visibility = shown(signingIn)
+
+        val message = if (phase == EnginePhase.FAILED && !signingIn) Flows.Note(EngineService.problem, error = true) else Flows.note
+        note.visibility = shown(!message?.text.isNullOrEmpty())
+        val messageText = message?.text ?: ""
+        if (note.text.toString() != messageText) note.text = messageText
+        note.setTextColor(if (message?.error == true) Palette.error else Palette.muted)
+
+        preview.isEnabled = phase == EnginePhase.RUNNING
+        previewHint.visibility = shown(phase != EnginePhase.RUNNING)
+
+        renderGit()
+        continueToAgent(hasKey)
+    }
+
+    private fun renderGit() {
+        val states = Flows.git
+        val flow = Flows.gitFlow
+        if (flow == null) scrolledTo = ""
+        var any = false
+        for ((host, title) in gitHosts) {
+            val r = gitRows[host] ?: continue
+            val state = states?.get(host)
+            val login = state?.login
+            val here = flow != null && flow.host == host
+            val visible = here || (state != null && (state.ready || login != null))
+            r.box.visibility = shown(visible)
+            if (!visible) continue
+            any = true
+            val result = Flows.gitResult[host]
+            val line = when {
+                here -> "идёт вход…"
+                result != null && result.error -> result.text
+                login != null && result != null -> "$login\n${result.text}"
+                login != null -> login
+                else -> "не подключён"
+            }
+            if (r.value.text.toString() != line) r.value.text = line
+            r.value.setTextColor(if (!here && result?.error == true) Palette.error else Palette.quiet)
+            r.action.text = if (login != null) "Сменить" else "Подключить"
+            r.action.visibility = shown(!here)
+            r.action.isEnabled = !Flows.busy && EngineService.phase != EnginePhase.STARTING
+            r.panel.visibility = shown(here)
+            if (flow != null && flow.host == host) {
+                val haveCode = flow.code.isNotEmpty()
+                r.code.visibility = shown(haveCode)
+                if (r.code.text.toString() != flow.code) r.code.text = flow.code // не сбивать выделение
+                val hint = if (haveCode) {
+                    "Код скопирован. Если сайт $title спросит код, вставьте его, подтвердите доступ и вернитесь сюда. Жду подтверждения…"
+                } else "Получаю код…"
+                if (r.hint.text.toString() != hint) r.hint.text = hint
+                r.copy.visibility = shown(haveCode)
+                r.open.visibility = shown(flow.url.isNotEmpty())
+                if (haveCode && scrolledTo != host) {
+                    scrolledTo = host
+                    r.box.post { r.box.requestRectangleOnScreen(android.graphics.Rect(0, 0, r.box.width, r.box.height), false) }
                 }
             }
-            if (EngineService.running) { setNote(""); runOnUiThread { startActivity(Intent(this, WebActivity::class.java)) } }
-            else setNote("Движок не запустился: ${EngineService.status}")
-        } finally {
-            busy = false
         }
+        gitHeader.visibility = shown(any)
     }
 
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-    private fun text(s: String, size: Float, color: Int, bold: Boolean = false, top: Int = 0) = TextView(this).apply {
-        text = s; textSize = size; setTextColor(color)
-        if (bold) typeface = Typeface.DEFAULT_BOLD
-        layoutParams = lp(top = top)
-    }
-
-    private fun button(s: String, color: Int, onClick: () -> Unit) = Button(this).apply {
-        text = s; isAllCaps = false; textSize = 16f; setTextColor(Color.WHITE)
-        setBackgroundColor(color)
-        setOnClickListener { onClick() }
-    }
-
-    private fun lp(top: Int = 0, h: Int = LinearLayout.LayoutParams.WRAP_CONTENT) =
-        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, if (h > 0) dp(h) else h).apply { topMargin = dp(top) }
+    private fun shown(yes: Boolean) = if (yes) View.VISIBLE else View.GONE
 }

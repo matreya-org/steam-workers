@@ -17,6 +17,7 @@ pub mod research;
 pub mod router;
 pub mod state;
 pub mod texts;
+pub mod uistate;
 pub mod workers;
 
 use clap::{Parser, Subcommand};

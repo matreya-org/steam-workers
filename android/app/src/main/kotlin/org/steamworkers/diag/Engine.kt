@@ -114,6 +114,12 @@ Keep answers short and use the language of the user.
     /** Строка последнего удачного входа ("OK limit=0.5 usage=0"), хранится рядом с ключом. */
     fun lastSignIn(c: Context): String = File(swHome(c), "signin.txt").takeIf { it.exists() }?.readText()?.trim() ?: ""
 
+    @Volatile private var signingIn: Process? = null
+
+    fun cancelSignIn() {
+        signingIn?.destroy()
+    }
+
     /**
      * Вход через OpenRouter: запускает `libswrouter.so sign-in`, отдаёт адрес входа в onUrl и строки состояния в onLine.
      * Возвращает true, если ключ сохранён (без лимита трат он не сохраняется: приходит строка NOLIMIT).
@@ -124,6 +130,7 @@ Keep answers short and use the language of the user.
             val pb = ProcessBuilder("${c.applicationInfo.nativeLibraryDir}/$ROUTER", "sign-in").redirectErrorStream(true)
             pb.environment().putAll(routerEnv(c))
             val p = pb.start()
+            signingIn = p
             var ok = false
             p.inputStream.bufferedReader().forEachLine { l ->
                 when {

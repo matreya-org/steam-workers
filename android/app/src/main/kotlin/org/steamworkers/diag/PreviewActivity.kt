@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
-import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -30,6 +29,8 @@ class PreviewActivity : Activity() {
         super.onCreate(savedInstanceState)
         val bg = Color.parseColor("#1B1B1B")
         window.statusBarColor = bg
+        // тема окна светлая, а полоса сверху тёмная: значки в строке состояния должны остаться светлыми
+        window.decorView.systemUiVisibility = window.decorView.systemUiVisibility and android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
         web = WebView(this)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
@@ -64,10 +65,10 @@ class PreviewActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(bg)
             setPadding(dp(8), dp(4), dp(8), dp(4))
-            addView(barButton("←") { if (web.canGoBack()) web.goBack() else finish() })
+            addView(barButton("←", "Назад") { if (web.canGoBack()) web.goBack() else finish() })
             addView(address, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(barButton("⟳") { web.reload() })
-            addView(barButton("✕") { finish() })
+            addView(barButton("⟳", "Обновить") { web.reload() })
+            addView(barButton("✕", "Закрыть") { finish() })
         }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -76,16 +77,12 @@ class PreviewActivity : Activity() {
             addView(web, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         }
         setContentView(col)
-        col.setOnApplyWindowInsetsListener { v, insets ->
-            val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-            v.setPadding(b.left, b.top, b.right, b.bottom)
-            insets
-        }
+        col.padForSystemBars(keyboard = true)
 
         if (EngineService.running && EngineService.previewPort != 0) {
             web.loadUrl("http://127.0.0.1:${EngineService.previewPort}/__open?t=${EngineService.previewToken}")
         } else {
-            web.loadData("<h3>Движок не запущен</h3><p>Откройте OpenCode и вернитесь.</p>", "text/html; charset=utf-8", "utf-8")
+            web.loadData("<h3>OpenCode выключен</h3><p>Вернитесь назад и нажмите «Открыть OpenCode».</p>", "text/html; charset=utf-8", "utf-8")
         }
     }
 
@@ -118,16 +115,18 @@ class PreviewActivity : Activity() {
         web.loadUrl(url)
     }
 
-    private fun barButton(label: String, onClick: () -> Unit) = Button(this).apply {
+    private fun barButton(label: String, spoken: String, onClick: () -> Unit) = Button(this).apply {
         text = label
+        contentDescription = spoken
+        textSize = 20f
         setTextColor(Color.WHITE)
         setBackgroundColor(Color.TRANSPARENT)
-        minWidth = dp(44)
-        minimumWidth = dp(44)
+        minWidth = dp(48)
+        minimumWidth = dp(48)
+        minHeight = dp(48)
+        minimumHeight = dp(48)
         setOnClickListener { onClick() }
     }
-
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {

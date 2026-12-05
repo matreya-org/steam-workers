@@ -19,6 +19,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:theme="@style/SW.Dark"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -30,10 +31,11 @@
             android:name=".DiagActivity"
             android:exported="false"
             android:label="Диагностика"
+            android:theme="@style/SW.Dark"
             android:windowSoftInputMode="adjustResize" />
 
-        <activity android:name=".WebActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".PreviewActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".WebActivity" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|fontScale|density" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".PreviewActivity" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|fontScale|density" android:exported="false" android:windowSoftInputMode="adjustResize" />
 
         <service
             android:name=".EngineService"

@@ -3,7 +3,6 @@ package org.steamworkers.diag
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.os.Bundle
-import android.view.WindowInsets
 import android.widget.FrameLayout
 import android.webkit.HttpAuthHandler
 import android.webkit.WebSettings
@@ -44,11 +43,11 @@ class WebActivity : Activity() {
             text = "Предпросмотр"
             setTextColor(0xFFFFFFFF.toInt())
             setBackgroundColor(0xFF005C80.toInt())
-            textSize = 11f
+            textSize = 14f
             isAllCaps = false
-            minHeight = 0
-            minimumHeight = 0
-            setPadding((8 * resources.displayMetrics.density).toInt(), 0, (8 * resources.displayMetrics.density).toInt(), 0)
+            minHeight = dp(48)
+            minimumHeight = dp(48)
+            setPadding(dp(12), 0, dp(12), 0)
             alpha = 0.88f
             setOnClickListener { startActivity(android.content.Intent(this@WebActivity, PreviewActivity::class.java)) }
         }
@@ -56,13 +55,9 @@ class WebActivity : Activity() {
             topMargin = (6 * resources.displayMetrics.density).toInt(); rightMargin = (6 * resources.displayMetrics.density).toInt()
         })
         setContentView(frame)
-        frame.setOnApplyWindowInsetsListener { v, insets ->
-            val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-            v.setPadding(b.left, b.top, b.right, b.bottom)
-            insets
-        }
+        frame.padForSystemBars(keyboard = true)
         if (EngineService.running) pairAndLoad()
-        else web.loadData("<h3>Движок не запущен</h3><p>Вернитесь и нажмите «Движок: старт».</p>", "text/html; charset=utf-8", "utf-8")
+        else web.loadData("<h3>OpenCode выключен</h3><p>Вернитесь назад и нажмите «Открыть OpenCode».</p>", "text/html; charset=utf-8", "utf-8")
     }
 
     /** Входим без пароля: просим у сервера одноразовый код сопряжения и открываем ссылку входа (браузер получает сессионный cookie). */

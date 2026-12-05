@@ -168,6 +168,9 @@ jobs:
           echo "::add-mask::$KS_PW"
           echo "SW_KEYSTORE_PASSWORD=$KS_PW" >> "$GITHUB_ENV"
           keytool -list -keystore "$RUNNER_TEMP/sw.p12" -storepass "$KS_PW" -alias steamworkers | tail -2
+      - name: Check that nothing newer than minSdk is called unguarded
+        working-directory: android
+        run: gradle lintRelease --no-daemon --stacktrace
       - name: Build the signed release APK
         working-directory: android
         run: gradle assembleRelease --no-daemon --stacktrace

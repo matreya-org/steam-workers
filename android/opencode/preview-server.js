@@ -26,7 +26,7 @@ function listing(urlPath, dir) {
     .join("");
   const up = urlPath === "/" ? "" : `<p><a href="${esc(path.posix.dirname(urlPath.replace(/\/$/, "")) + "/")}">← выше</a></p>`;
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Рабочая папка</title>
-<body style="font:17px system-ui;margin:20px;line-height:1.7"><h3>Рабочая папка: ${esc(urlPath)}</h3>${up}<ul>${items || "<li>Пока пусто. Попросите нейросеть сделать сайт.</li>"}</ul></body>`;
+<style>body{font:17px system-ui;margin:20px}ul{list-style:none;padding:0}a{display:block;min-height:48px;line-height:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style><body><h3>Рабочая папка: ${esc(urlPath)}</h3>${up}<ul>${items || "<li>Пока пусто. Попросите нейросеть сделать сайт.</li>"}</ul></body>`;
 }
 
 Bun.serve({

@@ -43,6 +43,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    // CI запускает lintRelease: вызовы новее minSdk без проверки версии роняют приложение на старом Android
+    lint {
+        checkOnly += "NewApi"
+        abortOnError = true
+    }
     // извлекать .so на диск нужно, чтобы проверить запуск бинарника из nativeLibraryDir
     packaging { jniLibs { useLegacyPackaging = true } }
 }
