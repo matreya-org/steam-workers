@@ -12,9 +12,13 @@ pub fn secret_name(name: &str) -> bool {
 /// Папки, целиком состоящие из ключей и паролей.
 pub const KEY_FOLDERS: [&str; 3] = [".ssh", ".aws", ".gnupg"];
 
-/// Лежит ли путь внутри папки с ключами (любой компонент пути).
+/// Лежит ли путь внутри папки с ключами (любой компонент пути). Без учёта регистра букв: на macOS и Windows
+/// `.SSH` — та же папка, что `.ssh`.
 pub fn in_key_folder(path: &Path) -> bool {
-    path.components().any(|c| KEY_FOLDERS.iter().any(|k| c.as_os_str() == *k))
+    path.components().any(|c| {
+        let name = c.as_os_str().to_string_lossy();
+        KEY_FOLDERS.iter().any(|k| name.eq_ignore_ascii_case(k))
+    })
 }
 
 /// Ключи узнаём по виду: наши, GitHub, GitLab и частых сервисов, к которым нейросеть могла писать код.
@@ -92,5 +96,14 @@ mod tests {
     fn key_folder_anywhere_in_path() {
         assert!(in_key_folder(Path::new("a/.ssh/config")));
         assert!(!in_key_folder(Path::new("a/ssh/config")));
+    }
+
+    #[test]
+    fn key_folder_ignores_letter_case() {
+        // на macOS и Windows `.SSH` — та же папка, что `.ssh`
+        assert!(in_key_folder(Path::new(".SSH/id_rsa")));
+        assert!(in_key_folder(Path::new("home/.Aws/credentials")));
+        assert!(in_key_folder(Path::new("x/.GnuPG/key")));
+        assert!(!in_key_folder(Path::new("x/.sshd/config")));
     }
 }

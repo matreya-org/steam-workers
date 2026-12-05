@@ -84,6 +84,8 @@ pub async fn verify_spend(inner: &Arc<Inner>, env: &Env, usage_before: f64) -> a
 /// Выборщик: утверждения из файла, который человек видел (тот же хеш согласия). Один вызов модели.
 pub async fn extract(inner: &Arc<Inner>, env: &Env, file: &Path, consent: &str, model: &str) -> Result<Vec<Candidate>, FactsError> {
     let _busy = try_busy(env)?.ok_or(FactsError::Busy)?;
+    // без поиска проверка всё равно не пойдёт: отказ до любого обращения наружу
+    search::available(env).map_err(FactsError::SearchOff)?;
     let scanner = env.scanner();
     let prepared = intake::read_file(&scanner, file).map_err(FactsError::File)?;
     if intake::consent_hash(&prepared, model) != consent {
@@ -146,7 +148,7 @@ pub async fn check(
     let profile = FactsProfile::default();
     let (mut facts, mut requests, mut stopped) = (Vec::with_capacity(texts.len()), 0u32, None::<String>);
     for (i, (q, text)) in queries.iter().zip(texts).enumerate() {
-        let fact = |label: Label, pages: Vec<String>| Fact { claim: text.clone(), line: q.line.clone(), label, pages };
+        let fact = |label: Label, pages: Vec<String>| Fact { claim: text.clone(), line: q.line.clone(), label, pages, search_errors: Vec::new() };
         if stopped.is_none() && inner.cfg.store.load().halt {
             stopped = Some(FactsError::Halted.to_string());
         }
@@ -155,10 +157,20 @@ pub async fn check(
             continue;
         }
         progress(&format!("claim {}/{}", i + 1, queries.len()));
-        let pages = search::search(&client, env, &text).await.map(|f| f.pages).unwrap_or_default();
+        // причины неудачи поиска — строки без ключа и без адресов; одинаковые не повторяются
+        let (pages, errors) = match search::search(&client, env, &text).await {
+            Ok(f) => (f.pages, f.errors),
+            Err(why) => (Vec::new(), vec![why]),
+        };
         let urls: Vec<String> = pages.iter().map(|p| p.url.clone()).collect();
         if pages.is_empty() {
-            facts.push(fact(Label::Unchecked(Why::SearchUnavailable), urls));
+            let mut search_errors: Vec<String> = Vec::new();
+            for e in errors {
+                if !search_errors.contains(&e) {
+                    search_errors.push(e);
+                }
+            }
+            facts.push(Fact { search_errors, ..fact(Label::Unchecked(Why::SearchUnavailable), urls) });
             continue;
         }
         let (system, user) = prompt::check_prompt(&text, &pages, &prompt::nonce());

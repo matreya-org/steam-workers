@@ -22,6 +22,9 @@ pub struct Fact {
     pub label: Label,
     /// Адреса найденных страниц по порядку выдачи.
     pub pages: Vec<String>,
+    /// Почему поиск не дал страниц: строки без ключа и без адресов. В текст для чата не идут.
+    #[serde(default)]
+    pub search_errors: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -123,6 +126,10 @@ impl Report {
                 if let Some(k) = self.link_number(url) {
                     out.push_str(&format!(" [{k}]"));
                 }
+            }
+            if !f.search_errors.is_empty() {
+                let why: Vec<String> = f.search_errors.iter().map(|e| one_line(e)).collect();
+                out.push_str(&format!("; поиск: {}", why.join("; ")));
             }
             if let Some(line) = &f.line {
                 out.push_str(&format!("; строка файла: «{}»", one_line(line)));

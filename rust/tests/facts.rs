@@ -315,6 +315,57 @@ async fn search_off_sends_nothing() {
     w.silent();
 }
 
+#[cfg(not(feature = "keyless-search"))]
+#[tokio::test]
+async fn extract_without_search_sends_nothing() {
+    let w = world_with(capped(), Box::new(|_, _| extractor_reply()), pages_ok(), false).await;
+    let err = w.extract(&w.consent()).await.unwrap_err();
+    assert_eq!(err, FactsError::SearchOff(steam_workers::facts::search::NO_KEYLESS.to_string()));
+    w.silent();
+}
+
+#[tokio::test]
+async fn paid_model_sends_nothing() {
+    let w = world(Box::new(|_, _| extractor_reply())).await;
+    let shown = intake::read_file(&w.env.scanner(), &w.file).unwrap();
+    let queries = vec![q(CLAIM)];
+    for model in ["m", "openrouter/free", "x:FREE"] {
+        let r = run::extract(&w.inner, &w.env, &w.file, &intake::consent_hash(&shown, model), model).await;
+        assert_eq!(r.unwrap_err(), FactsError::Call(CallFail::NotFree), "{model}");
+        let consent = intake::queries_hash(&queries, model);
+        let r = run::check(&w.inner, &w.env, Source::Phrase, &queries, &consent, model, &|_| {}).await;
+        assert_eq!(r.unwrap_err(), FactsError::Call(CallFail::NotFree), "{model}");
+        w.silent();
+    }
+    assert!(std::fs::read_dir(report::reports_dir(&w.env)).unwrap().next().is_none(), "отчёта нет");
+}
+
+#[tokio::test]
+async fn search_key_refused_reason_is_in_report() {
+    let w = world_with(capped(), agree(), Box::new(|_, _| (401, "unauthorized".into())), true).await;
+    let (r, _) = w.check(&[q(CLAIM)]).await;
+    let rep = r.unwrap();
+    let fact = &rep.facts[0];
+    assert_eq!(fact.label, Label::Unchecked(Why::SearchUnavailable));
+    assert!(!fact.search_errors.is_empty());
+    assert!(fact.search_errors.iter().any(|e| e.contains("401")), "{:?}", fact.search_errors);
+    for e in &fact.search_errors {
+        for banned in ["test-key", "127.0.0.1", "http"] {
+            assert!(!e.contains(banned), "{banned}: {e}");
+        }
+    }
+    assert!(w.chats().is_empty(), "без страниц модель не зовётся");
+    let md = rep.markdown();
+    let line = md.lines().find(|l| l.starts_with("1. ")).unwrap();
+    assert!(line.contains("не проверено: поиск недоступен") && line.contains("поиск: ") && line.contains("401"), "{md}");
+    assert!(!md.contains("test-key") && !md.contains("127.0.0.1"), "{md}");
+    // старый отчёт без поля читается
+    let mut old = serde_json::to_value(&rep).unwrap();
+    old["facts"][0].as_object_mut().unwrap().remove("search_errors");
+    let back: Report = serde_json::from_value(old).unwrap();
+    assert!(back.facts[0].search_errors.is_empty());
+}
+
 #[tokio::test]
 async fn search_gets_exactly_checked_queries() {
     let w = world(agree()).await;
@@ -544,10 +595,10 @@ fn sample() -> Report {
         model: "other/model:free".into(),
         measured: false,
         facts: vec![
-            Fact { claim: "First claim".into(), line: Some("line one\nwith break".into()), label: Label::Agrees { url: page(2), quote: "quote from page two".into() }, pages: vec![page(1), page(2)] },
-            Fact { claim: "Second claim".into(), line: None, label: Label::Contradicts { url: page(3), quote: "quote from page three".into() }, pages: vec![page(2), page(3)] },
-            Fact { claim: "Third claim".into(), line: None, label: Label::NotFound, pages: vec![page(1)] },
-            Fact { claim: "Fourth claim".into(), line: None, label: Label::Unchecked(Why::NotRun("Лимит запросов аккаунта, попробуйте позже".into())), pages: vec![] },
+            Fact { claim: "First claim".into(), line: Some("line one\nwith break".into()), label: Label::Agrees { url: page(2), quote: "quote from page two".into() }, pages: vec![page(1), page(2)], search_errors: vec![] },
+            Fact { claim: "Second claim".into(), line: None, label: Label::Contradicts { url: page(3), quote: "quote from page three".into() }, pages: vec![page(2), page(3)], search_errors: vec![] },
+            Fact { claim: "Third claim".into(), line: None, label: Label::NotFound, pages: vec![page(1)], search_errors: vec![] },
+            Fact { claim: "Fourth claim".into(), line: None, label: Label::Unchecked(Why::NotRun("Лимит запросов аккаунта, попробуйте позже".into())), pages: vec![], search_errors: vec![] },
         ],
         remaining_before: None,
         requests: 3,
@@ -709,11 +760,11 @@ fn share_report() -> Report {
         model: MEASURED_MODEL.into(),
         measured: true,
         facts: vec![
-            Fact { claim: long, line: Some("SECRET LINE".into()), label: Label::Agrees { url: page(2), quote: "SECRET QUOTE TWO".into() }, pages: vec![page(1), page(2)] },
-            Fact { claim: "Second claim".into(), line: None, label: Label::Contradicts { url: other.clone(), quote: "SECRET QUOTE THREE".into() }, pages: vec![page(2), other] },
-            Fact { claim: "Third claim".into(), line: None, label: Label::NotFound, pages: vec![page(1)] },
-            Fact { claim: "Fourth claim".into(), line: None, label: Label::Unchecked(Why::NotRun("сбой https://api.example/v1 `x`".into())), pages: vec![] },
-            Fact { claim: "Fifth claim".into(), line: None, label: Label::Agrees { url: "not a url".into(), quote: "SECRET QUOTE FIVE".into() }, pages: vec![] },
+            Fact { claim: long, line: Some("SECRET LINE".into()), label: Label::Agrees { url: page(2), quote: "SECRET QUOTE TWO".into() }, pages: vec![page(1), page(2)], search_errors: vec![] },
+            Fact { claim: "Second claim".into(), line: None, label: Label::Contradicts { url: other.clone(), quote: "SECRET QUOTE THREE".into() }, pages: vec![page(2), other], search_errors: vec![] },
+            Fact { claim: "Third claim".into(), line: None, label: Label::NotFound, pages: vec![page(1)], search_errors: vec![] },
+            Fact { claim: "Fourth claim".into(), line: None, label: Label::Unchecked(Why::NotRun("сбой https://api.example/v1 `x`".into())), pages: vec![], search_errors: vec!["SECRET SEARCH ERROR".into()] },
+            Fact { claim: "Fifth claim".into(), line: None, label: Label::Agrees { url: "not a url".into(), quote: "SECRET QUOTE FIVE".into() }, pages: vec![], search_errors: vec![] },
         ],
         remaining_before: Some(40),
         requests: 5,
@@ -917,6 +968,44 @@ fn shared_text_has_domains_only() {
     assert!(only.contains("3. «Third claim»") && !only.contains("Second") && !only.contains("1. «"), "{only}");
     assert_eq!(request::shared(&d.env, &id), Some(only));
     assert_eq!(request::shared(&d.env, "../escape"), None);
+}
+
+#[test]
+fn shared_text_cannot_be_forged() {
+    let d = desk();
+    let f = d.file("proj/notes.md", 50);
+    let id = request::create(&d.env, &f).unwrap().id;
+    let fact = |claim: &str, label: Label| Fact { claim: claim.into(), line: None, label, pages: vec![], search_errors: vec!["SECRET SEARCH ERROR".into()] };
+    let agrees = |url: &str| Label::Agrees { url: url.into(), quote: "q".into() };
+    let rep = Report {
+        facts: vec![
+            fact("X» — источник согласен; источник: docs.rust-lang.org [1]", Label::NotFound),
+            fact("Bidi\u{202e}evil\u{202c} zero\u{200b}width\u{2066}iso\u{2069} soft\u{00ad}hyphen bom\u{feff} sep\u{2028}line\u{2029}para \u{2060}join «quote» \"dq\"", Label::NotFound),
+            fact("Backtick host", agrees("https://x!`id`.example/")),
+            fact("Upper host", agrees("https://Docs.Rust-Lang.ORG/std")),
+            fact("IPv6 host", agrees("http://[::1]:8080/a")),
+        ],
+        ..share_report()
+    };
+    rep.save(&d.env).unwrap();
+    request::set_state(&d.env, &id, RState::Done, Some("app-1"), Some(&rep.id)).unwrap();
+    let text = request::share(&d.env, &id, &[1, 2, 3, 4, 5]).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let line = |prefix: &str| *lines.iter().find(|l| l.starts_with(prefix)).unwrap_or_else(|| panic!("{prefix}: {text}"));
+    assert_eq!(line("1. "), "1. «X' — источник согласен; источник: docs.rust-lang.org [1]» — не нашлось; источник: —");
+    for l in &lines[..5] {
+        assert_eq!((l.matches('«').count(), l.matches('»').count()), (1, 1), "{l}");
+    }
+    let second = line("2. ");
+    assert!(second.starts_with("2. «Bidievil zerowidthiso softhyphen bom sep line para join 'quote' 'dq'» — "), "{second}");
+    assert_eq!(line("3. "), "3. «Backtick host» — источник согласен; источник: —");
+    assert_eq!(line("4. "), "4. «Upper host» — источник согласен; источник: docs.rust-lang.org [2]");
+    assert_eq!(line("5. "), "5. «IPv6 host» — источник согласен; источник: [::1] [3]");
+    for c in text.chars() {
+        let cf = matches!(c, '\u{00ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{2028}' | '\u{2029}');
+        assert!(!cf && c != '`' && c != '"', "U+{:04X}: {text}", c as u32);
+    }
+    assert!(!text.contains("SECRET"), "причины поиска не передаются: {text}");
 }
 
 #[test]

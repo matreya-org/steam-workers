@@ -215,10 +215,29 @@ pub fn recover(env: &Env, instance: &str) {
     }
 }
 
-/// Утверждение для чата: без управляющих символов и обратных кавычек, адреса убраны, не длиннее 300 знаков
-/// (обрезанное кончается «…»).
+/// Невидимые символы формата (категория Unicode Cf: направление текста, нулевой ширины, мягкий перенос и др.).
+fn invisible(c: char) -> bool {
+    matches!(c,
+        '\u{00ad}' | '\u{0600}'..='\u{0605}' | '\u{061c}' | '\u{06dd}' | '\u{070f}' | '\u{0890}'..='\u{0891}' | '\u{08e2}'
+        | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}'
+        | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{110cd}' | '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}'
+        | '\u{1d173}'..='\u{1d17a}' | '\u{e0001}' | '\u{e0020}'..='\u{e007f}')
+}
+
+/// Утверждение для чата: без управляющих и невидимых символов и обратных кавычек; кавычки «, » и " — это ';
+/// адреса убраны, не длиннее 300 знаков (обрезанное кончается «…»).
 fn clean(s: &str) -> String {
-    let plain: String = s.chars().filter(|c| *c != '`').map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let plain: String = s
+        .chars()
+        .filter(|c| *c != '`' && !invisible(*c))
+        .map(|c| match c {
+            '«' | '»' | '"' => '\'',
+            // разделители строки и абзаца — как перевод строки
+            '\u{2028}' | '\u{2029}' => ' ',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect();
     let words: Vec<&str> = plain
         .split_whitespace()
         .map(|w| {
@@ -233,6 +252,12 @@ fn clean(s: &str) -> String {
     let mut cut: String = text.chars().take(MAX_CLAIM - 1).collect();
     cut.push('…');
     cut
+}
+
+/// Домен для чата: только `[a-z0-9.-]` и `[`, `]`, `:` (адрес IPv6), строчными; иначе `None` («источник: —»).
+fn plain_host(host: &str) -> Option<String> {
+    let host = host.to_ascii_lowercase();
+    (!host.is_empty() && host.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-' | b'[' | b']' | b':'))).then_some(host)
 }
 
 /// Текст для чата из выбранных человеком утверждений (номера с 1, как в отчёте): метка и домен источника,
@@ -252,7 +277,7 @@ pub fn share(env: &Env, id: &str, picked: &[usize]) -> anyhow::Result<String> {
         done.push(n);
         let fact = &rep.facts[n - 1];
         let source = match &fact.label {
-            Label::Agrees { url, .. } | Label::Contradicts { url, .. } => reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(String::from)).map(|host| match rep.link_number(url) {
+            Label::Agrees { url, .. } | Label::Contradicts { url, .. } => reqwest::Url::parse(url).ok().and_then(|u| u.host_str().and_then(plain_host)).map(|host| match rep.link_number(url) {
                 Some(k) => format!("{host} [{k}]"),
                 None => host,
             }),
