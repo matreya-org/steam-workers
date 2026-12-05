@@ -36,7 +36,7 @@ Common rules: accept the token as `Authorization: Bearer` or `x-api-key`; requir
 ## 3. Model chain, switching and quota
 - Chain source: `GET /api/v1/models`; keep models with price zero, output modality `text`, `supported_parameters` containing `tools`, context at least 32768; exclude ids containing `lyria` or `lfm-3-1.7b`; order: preferred list first (nemotron-3-ultra, particle-1, nemotron-3.5-super-vl, ernie-5.5-flash-preview, gemma-4-31b), then by context descending; `openrouter/free` last. If the refresh fails keep the last good chain (cached in `chain.json`).
 - Before a request read `free_model_daily_requests.remaining` from `/api/v1/key` (cached 60 s). If 0: answer 429 with a clear message and do not cascade.
-- Failover (before the first content byte reaches the client): HTTP 429 from a provider, 5xx, connect or first-byte timeout (60 s), empty body, or an SSE stream whose first event is an error. A per-model 429 puts that model on cooldown for 30 min; three bad replies in a row for 6 h. An account-wide 429 (header `x-ratelimit-*` of the free tier or the quota read above) stops the cascade. Maximum 4 attempts per request.
+- Failover (before the first content byte reaches the client): HTTP 429 from a provider, 5xx, connect or first-byte timeout (60 s), empty body, or an SSE stream whose first event is an error. A 429 naming a provider cools that model for its Retry-After (10 s to 30 min, 5 min if absent); an unexplained 429 cools it for its Retry-After (same bounds, 1 min if absent); three bad replies in a row for 6 h. An account-wide 429 (no provider named, and a header `x-ratelimit-remaining`, `error_type` `rate_limit_exceeded` or free-tier text) stops the cascade and pauses nothing; the daily counter is re-read. A 429 carried inside a 200 answer or stream is treated the same way. Maximum 4 attempts per request.
 - Streaming rule: buffer upstream bytes until the first content event is complete, then forward everything. After that no switching; a broken stream is closed with an error event. Client disconnect cancels the upstream request. Idle timeout between chunks 120 s.
 - State in `state.json` (same keys as the Python version: `day, count, cooldown{model:epoch}, fails{model:n}, usage_baseline, halt`), updated under a file lock; unknown keys are preserved; a corrupt file is moved to `state.json.bad` and a fresh one started.
 
@@ -56,7 +56,7 @@ Module tree: `main, cli, paths, state, keystore, guards, openrouter, chain, rout
 ## 7. Test matrix (fake upstream is an in-process axum server; upstream base URL is injectable; clock is injectable)
 | Case | Expected |
 |---|---|
-| first model 429, second ok | client gets the second model's reply; first on cooldown 30 min |
+| first model 429, second ok | client gets the second model's reply; first on cooldown as in section above |
 | first model 5xx / connect timeout / empty body / in-stream error first event | next model |
 | all models fail | 502 with a plain message, nothing cascades beyond 4 attempts |
 | account-wide 429 | one attempt, clear 429 to the client |

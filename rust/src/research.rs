@@ -1,6 +1,7 @@
 //! Движок воркера-исследователя: цепочка бесплатных моделей с запасными, охраны, отчёт. Только чтение и критика: сеть не ищет и код не пишет.
 //! Формат отчёта, лимиты и состояние совпадают с версией на Python.
 use crate::errors::refused;
+use crate::ratelimit::{self, Limit429};
 use crate::state::{iso_utc, now_secs, Store};
 use crate::{chain, guards, keystore, openrouter, paths};
 use regex::Regex;
@@ -13,7 +14,7 @@ pub const MIN_REMAINING: u64 = 10;
 pub const ATTEMPTS: usize = 3;
 pub const MAX_TOKENS: u64 = 6000;
 pub const TIMEOUT: Duration = Duration::from_secs(240);
-pub const COOLDOWN_429: f64 = 30.0 * 60.0;
+pub const COOLDOWN_DOWN: f64 = 30.0 * 60.0;
 pub const COOLDOWN_BAD: f64 = 6.0 * 3600.0;
 pub const MAX_MATERIAL_CHARS: usize = 60_000;
 
@@ -143,6 +144,8 @@ pub struct Res {
     pub parsed: Option<Value>,
     pub ok: bool,
     pub note: String,
+    /// Кончился лимит всего аккаунта: другие модели пробовать незачем.
+    pub account_limit: bool,
 }
 
 async fn attempt(ctx: &Ctx, model: &str, prompt: &str, label: &str) -> anyhow::Result<Res> {
@@ -184,25 +187,49 @@ async fn attempt(ctx: &Ctx, model: &str, prompt: &str, label: &str) -> anyhow::R
         Err(e) => {
             rec["ok"] = json!(false);
             rec["error"] = json!(format!("{}", e).chars().take(200).collect::<String>());
-            Res { model: model.into(), parsed: None, ok: false, note: format!("{}", e).chars().take(80).collect() }
+            Res { model: model.into(), parsed: None, ok: false, note: format!("{}", e).chars().take(80).collect(), account_limit: false }
         }
         Ok(r) => {
             let code = r.status().as_u16();
+            let headers = r.headers().clone();
             let text = r.text().await.unwrap_or_default();
             rec["http"] = json!(code);
             if code >= 400 {
                 let err: String = text.chars().take(200).collect();
                 rec["ok"] = json!(false);
                 rec["error"] = json!(err);
-                if matches!(code, 429 | 502 | 503) {
+                let mut account_limit = false;
+                let pause = match code {
+                    429 => match ratelimit::classify(&headers, &text) {
+                        Limit429::Account { .. } => {
+                            account_limit = true;
+                            None
+                        }
+                        Limit429::Model { pause } => Some(pause),
+                    },
+                    502 | 503 => Some(COOLDOWN_DOWN),
+                    _ => None,
+                };
+                if let Some(p) = pause {
                     ctx.store.update(|s| {
-                        s.cooldown.insert(model.to_string(), now_secs() + COOLDOWN_429);
+                        s.cooldown.insert(model.to_string(), now_secs() + p);
                     })?;
                 }
                 if code == 404 {
                     return refused("404 от OpenRouter: возможно, выключен переключатель приватности для бесплатных моделей в настройках аккаунта");
                 }
-                Res { model: model.into(), parsed: None, ok: false, note: err.chars().take(80).collect() }
+                Res { model: model.into(), parsed: None, ok: false, note: err.chars().take(80).collect(), account_limit }
+            } else if let Some(limit) = ratelimit::classify_embedded(&text) {
+                // 429 внутри ответа 200: это не плохой формат модели
+                let account_limit = matches!(limit, Limit429::Account { .. });
+                if let Limit429::Model { pause } = limit {
+                    ctx.store.update(|s| {
+                        s.cooldown.insert(model.to_string(), now_secs() + pause);
+                    })?;
+                }
+                rec["ok"] = json!(false);
+                rec["error"] = json!(text.chars().take(200).collect::<String>());
+                Res { model: model.into(), parsed: None, ok: false, note: "лимит запросов".into(), account_limit }
             } else {
                 let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
                 let ch = &v["choices"][0];
@@ -225,7 +252,7 @@ async fn attempt(ctx: &Ctx, model: &str, prompt: &str, label: &str) -> anyhow::R
                     }
                 })?;
                 let note = if ok { String::new() } else if finish == "length" { "обрыв по длине".to_string() } else { "формат".to_string() };
-                Res { model: v["model"].as_str().map(String::from).unwrap_or_else(|| model.to_string()), parsed: if ok { parsed } else { None }, ok, note }
+                Res { model: v["model"].as_str().map(String::from).unwrap_or_else(|| model.to_string()), parsed: if ok { parsed } else { None }, ok, note, account_limit: false }
             }
         }
     };
@@ -276,10 +303,12 @@ pub async fn ask(ctx: &Ctx, question: &str, material_files: &[String], cross: bo
     let mut winner: Option<Res> = None;
     for m in chain.iter().take(ATTEMPTS) {
         let r = attempt(ctx, m, &prompt, &label).await?;
-        let ok = r.ok;
+        let (ok, stop) = (r.ok, r.account_limit);
         tried.push(r.clone());
         if ok {
             winner = Some(r);
+        }
+        if ok || stop {
             break;
         }
     }
@@ -288,10 +317,12 @@ pub async fn ask(ctx: &Ctx, question: &str, material_files: &[String], cross: bo
         if let Some(w) = &winner {
             for m in chain.iter().filter(|m| **m != w.model).take(2) {
                 let r = attempt(ctx, m, &prompt, &format!("{}-cross", label)).await?;
-                let ok = r.ok;
+                let (ok, stop) = (r.ok, r.account_limit);
                 tried.push(r.clone());
                 if ok {
                     second = Some(r);
+                }
+                if ok || stop {
                     break;
                 }
             }

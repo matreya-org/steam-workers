@@ -105,8 +105,8 @@ class MainActivity : Activity() {
     private fun tick() {
         val has = Engine.hasKey(this)
         val last = Engine.lastSignIn(this)
-        keyLine.text = if (!has) "Ключ OpenRouter: нет, нужен вход"
-        else if (last.startsWith("NOLIMIT")) "Ключ OpenRouter: есть, но без лимита (небезопасно)"
+        keyLine.text = if (last.startsWith("NOLIMIT")) "Ключ OpenRouter: без лимита расходов, не используется. Войдите заново"
+        else if (!has) "Ключ OpenRouter: нет, нужен вход"
         else "Ключ OpenRouter: есть, лимит расходов $0.5"
         engineLine.text = "Движок: " + EngineService.status
         primary.text = when {
@@ -133,11 +133,16 @@ class MainActivity : Activity() {
             setNote("Откроется сайт OpenRouter: войдите и нажмите Authorize, потом вернитесь сюда.")
             // пока открыт браузер, приложение в фоне: служба переднего плана сохраняет доступ в сеть
             try { startForegroundService(Intent(this, DiagService::class.java)) } catch (_: Throwable) {}
+            var noLimit = false
             val ok = Engine.signIn(this,
                 onUrl = { url -> runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Throwable) { setNote("Не удалось открыть браузер.") } } },
-                onLine = { })
+                onLine = { if (it.startsWith("NOLIMIT")) noLimit = true })
             startService(Intent(this, DiagService::class.java).setAction(DiagService.ACTION_STOP))
-            setNote(if (ok) "" else "Вход не удался. Нажмите кнопку ещё раз.")
+            setNote(when {
+                ok -> ""
+                noLimit -> "Ключ без лимита расходов не сохранён. Войдите ещё раз и не меняйте лимит $0.5 на сайте OpenRouter."
+                else -> "Вход не удался. Нажмите кнопку ещё раз."
+            })
             return ok
         } finally {
             busy = false
@@ -150,6 +155,7 @@ class MainActivity : Activity() {
         try {
             if (!EngineService.running) {
                 setNote("Запускаю движок…")
+                EngineService.status = "запускается" // иначе цикл ниже примет ошибку прошлого запуска за нынешнюю
                 startForegroundService(Intent(this, EngineService::class.java))
                 val deadline = System.currentTimeMillis() + 100_000
                 while (!EngineService.running && System.currentTimeMillis() < deadline) {

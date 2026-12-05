@@ -190,7 +190,7 @@ impl App {
                 .await
                 .map_err(|_| "OpenRouter не принял ключ. Скопируйте его целиком и повторите.".to_string())?;
             keystore::set_key(&key).map_err(|e| e.to_string())?;
-            let ok = matches!(info.limit, Some(l) if l <= launch::MAX_AGENT_KEY_LIMIT);
+            let ok = launch::has_spend_cap(&info);
             Ok((key, ok))
         }
         .await;

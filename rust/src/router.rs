@@ -3,6 +3,7 @@
 //! Реальный ключ остаётся в этом процессе; клиент получает только локальный токен.
 use crate::chain;
 use crate::openrouter;
+use crate::ratelimit::{self, Limit429};
 use crate::state::{iso_utc, now_secs, Store};
 use axum::{
     body::{Body, Bytes},
@@ -106,6 +107,22 @@ fn error_resp(kind: Kind, code: u16, msg: &str) -> Response {
         Kind::OpenAi => json_resp(code, json!({"error": {"message": msg, "type": "steam_workers_error", "code": code}})),
         Kind::Anthropic => json_resp(code, json!({"type": "error", "error": {"type": "api_error", "message": msg}})),
     }
+}
+
+const DAY_SPENT: &str = "Бесплатные запросы на сегодня закончились. Они обновятся завтра (счётчик по UTC).";
+
+/// Лимит аккаунта: отдаём клиенту 429; короткий срок ожидания передаём, чтобы он повторил сам.
+/// Счётчик дня спрашиваем заново: он надёжнее текста отказа и дальше останавливает запросы прямо здесь.
+async fn account_limit_resp(s: &Arc<Inner>, kind: Kind, daily: bool, retry_after: Option<u64>) -> Response {
+    *s.quota.lock().unwrap() = (None, None);
+    if daily || quota(s).await == Some(0) {
+        return error_resp(kind, 429, DAY_SPENT);
+    }
+    let mut r = error_resp(kind, 429, "OpenRouter ограничил число запросов вашего аккаунта (бесплатные: не больше 20 в минуту). Подождите минуту и повторите.");
+    if let Some(s) = retry_after.filter(|s| *s <= 120) {
+        r.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(s));
+    }
+    r
 }
 
 async fn not_found() -> Response {
@@ -232,8 +249,20 @@ fn mark(s: &Arc<Inner>, model: &str, cooldown_secs: Option<f64>, success: bool) 
     });
 }
 
+/// Отказ в начале ответа 200: причина и, если это 429, чей он.
+struct Refusal {
+    reason: String,
+    limit: Option<Limit429>,
+}
+
+impl Refusal {
+    fn other(reason: impl Into<String>) -> Self {
+        Refusal { reason: reason.into(), limit: None }
+    }
+}
+
 /// Читает начало потока, пока не придёт первое настоящее событие. Ошибка внутри потока считается отказом модели.
-fn verdict(buf: &[u8]) -> Option<Result<(), String>> {
+fn verdict(buf: &[u8]) -> Option<Result<(), Refusal>> {
     let text = String::from_utf8_lossy(buf).replace("\r\n", "\n");
     let mut rest = text.as_str();
     while let Some(pos) = rest.find("\n\n") {
@@ -257,20 +286,22 @@ fn verdict(buf: &[u8]) -> Option<Result<(), String>> {
             return Some(Ok(()));
         }
         return Some(match serde_json::from_str::<Value>(&data) {
-            Ok(v) if v.get("error").is_some() || v.get("type").and_then(|t| t.as_str()) == Some("error") => Err(format!("ошибка в потоке: {}", data.chars().take(120).collect::<String>())),
+            Ok(v) if v.get("error").is_some() || v.get("type").and_then(|t| t.as_str()) == Some("error") => {
+                Err(Refusal { reason: format!("ошибка в потоке: {}", data.chars().take(120).collect::<String>()), limit: ratelimit::classify_embedded(&data) })
+            }
             _ => Ok(()),
         });
     }
     let t = text.trim_start();
     if t.starts_with('{') {
         if let Ok(v) = serde_json::from_str::<Value>(t) {
-            return Some(if v.get("error").is_some() { Err("ошибка вместо потока".into()) } else { Ok(()) });
+            return Some(if v.get("error").is_some() { Err(Refusal { reason: "ошибка вместо потока".into(), limit: ratelimit::classify_embedded(t) }) } else { Ok(()) });
         }
     }
     None
 }
 
-async fn first_event(resp: reqwest::Response, deadline: tokio::time::Instant) -> Result<Response, String> {
+async fn first_event(resp: reqwest::Response, deadline: tokio::time::Instant) -> Result<Response, Refusal> {
     let ctype = resp.headers().get(header::CONTENT_TYPE).cloned();
     let mut stream = resp.bytes_stream();
     let mut buf: Vec<u8> = Vec::new();
@@ -285,14 +316,14 @@ async fn first_event(resp: reqwest::Response, deadline: tokio::time::Instant) ->
         }
         // срок общий, а не на каждый кусок: бесплатные модели часто шлют только пинги OPENROUTER PROCESSING и ничего больше
         match tokio::time::timeout_at(deadline, stream.next()).await {
-            Err(_) => return Err("нет первого события вовремя".into()),
+            Err(_) => return Err(Refusal::other("нет первого события вовремя")),
             Ok(None) => {
                 if buf.is_empty() {
-                    return Err("пустой ответ".into());
+                    return Err(Refusal::other("пустой ответ"));
                 }
                 break;
             }
-            Ok(Some(Err(e))) => return Err(e.to_string()),
+            Ok(Some(Err(e))) => return Err(Refusal::other(e.to_string())),
             Ok(Some(Ok(chunk))) => buf.extend_from_slice(&chunk),
         }
     }
@@ -324,7 +355,7 @@ async fn handle(s: Arc<Inner>, h: HeaderMap, body: Bytes, kind: Kind) -> Respons
         return error_resp(kind, 503, "Предохранитель сработал: зафиксирован расход ключа. Запросы остановлены до ручного разбора.");
     }
     if quota(&s).await == Some(0) {
-        return error_resp(kind, 429, "Бесплатные запросы на сегодня закончились. Они обновятся завтра (счётчик по UTC).");
+        return error_resp(kind, 429, DAY_SPENT);
     }
     let url = format!("{}/{}", s.cfg.upstream, if kind == Kind::OpenAi { "chat/completions" } else { "messages" });
     let candidates = {
@@ -376,10 +407,17 @@ async fn handle(s: Arc<Inner>, h: HeaderMap, body: Bytes, kind: Kind) -> Respons
         let status = resp.status();
         let code = status.as_u16();
         if code == 429 {
-            last_reason = "лимит модели".into();
+            let headers = resp.headers().clone();
+            let text = tokio::time::timeout(s.cfg.first_byte_timeout, resp.text()).await.ok().and_then(Result::ok).unwrap_or_default();
             ledger(&s, &model, code, false, t0.elapsed().as_secs_f64());
-            mark(&s, &model, Some(1800.0), false);
-            continue;
+            match ratelimit::classify(&headers, &text) {
+                Limit429::Account { daily, retry_after } => return account_limit_resp(&s, kind, daily, retry_after).await,
+                Limit429::Model { pause } => {
+                    last_reason = "лимит модели".into();
+                    mark(&s, &model, Some(pause), false);
+                    continue;
+                }
+            }
         }
         if matches!(code, 401 | 402 | 403) {
             // проблема с самим ключом или счётом: перебор моделей не поможет
@@ -400,10 +438,14 @@ async fn handle(s: Arc<Inner>, h: HeaderMap, body: Bytes, kind: Kind) -> Respons
                     mark(&s, &model, None, true);
                     return r;
                 }
-                Err(reason) => {
-                    last_reason = reason;
+                Err(refusal) => {
+                    last_reason = refusal.reason;
                     ledger(&s, &model, 200, false, t0.elapsed().as_secs_f64());
-                    mark(&s, &model, None, false);
+                    match refusal.limit {
+                        Some(Limit429::Account { daily, retry_after }) => return account_limit_resp(&s, kind, daily, retry_after).await,
+                        Some(Limit429::Model { pause }) => mark(&s, &model, Some(pause), false),
+                        None => mark(&s, &model, None, false),
+                    }
                     continue;
                 }
             }
@@ -422,7 +464,11 @@ async fn handle(s: Arc<Inner>, h: HeaderMap, body: Bytes, kind: Kind) -> Respons
             if !good {
                 last_reason = "пустой или ошибочный ответ".into();
                 ledger(&s, &model, 200, false, t0.elapsed().as_secs_f64());
-                mark(&s, &model, None, false);
+                match ratelimit::classify_embedded(&String::from_utf8_lossy(&bytes)) {
+                    Some(Limit429::Account { daily, retry_after }) => return account_limit_resp(&s, kind, daily, retry_after).await,
+                    Some(Limit429::Model { pause }) => mark(&s, &model, Some(pause), false),
+                    None => mark(&s, &model, None, false),
+                }
                 continue;
             }
             ledger(&s, &model, 200, true, t0.elapsed().as_secs_f64());
@@ -445,7 +491,22 @@ mod tests {
     #[derive(Clone, Copy)]
     enum B {
         Ok,
+        /// 429 без каких-либо подробностей
         Err429,
+        /// отказ провайдера конкретной модели; число — Retry-After в секундах
+        Err429Upstream(Option<u32>),
+        /// лимит всего аккаунта: запросов в минуту
+        Err429Account,
+        /// лимит всего аккаунта: запросов в сутки
+        Err429Daily,
+        /// лимит аккаунта без поясняющего текста, только заголовок
+        Err429HeaderOnly,
+        /// документированный общий отказ OpenRouter без заголовков и без провайдера
+        Err429Generic,
+        /// ответ 200, а отказ 429 лежит внутри: лимит аккаунта
+        Embedded429Account,
+        /// ответ 200, а отказ 429 лежит внутри: отказал провайдер
+        Embedded429Upstream,
         Err500,
         Empty,
         ErrEvent,
@@ -456,6 +517,7 @@ mod tests {
     }
 
     struct Fake {
+        key_calls: std::sync::atomic::AtomicUsize,
         beh: Mutex<HashMap<String, B>>,
         seen: Mutex<Vec<(String, Value)>>,
     }
@@ -469,6 +531,34 @@ mod tests {
         let sse = |t: String| Response::builder().status(200).header(header::CONTENT_TYPE, "text/event-stream").body(Body::from(t)).unwrap();
         match b {
             B::Err429 => json_resp(429, json!({"error": {"message": "rate"}})),
+            B::Err429Upstream(after) => {
+                let mut r = json_resp(429, json!({"error": {"code": 429, "message": "Provider returned error", "metadata": {"provider_code": "rate_limited"}}}));
+                if let Some(a) = after {
+                    r.headers_mut().insert("retry-after", HeaderValue::from(a));
+                }
+                r
+            }
+            B::Err429Account | B::Err429Daily => {
+                let (msg, after) = if matches!(b, B::Err429Daily) { ("Rate limit exceeded: free-models-per-day. ", 40000u32) } else { ("Rate limit exceeded: free-models-per-min. ", 30) };
+                let mut r = json_resp(429, json!({"error": {"code": 429, "message": msg}}));
+                r.headers_mut().insert("x-ratelimit-remaining", HeaderValue::from_static("0"));
+                r.headers_mut().insert("retry-after", HeaderValue::from(after));
+                r
+            }
+            B::Err429HeaderOnly => {
+                let mut r = json_resp(429, json!({"error": {"code": 429, "message": "Rate limit exceeded"}}));
+                r.headers_mut().insert("x-ratelimit-remaining", HeaderValue::from_static("0"));
+                r
+            }
+            B::Err429Generic => json_resp(429, json!({"error": {"code": 429, "message": "Rate limit exceeded", "metadata": {"error_type": "rate_limit_exceeded"}}})),
+            B::Embedded429Account | B::Embedded429Upstream => {
+                let err = if matches!(b, B::Embedded429Account) {
+                    json!({"error": {"code": 429, "message": "Rate limit exceeded: free-models-per-min. "}})
+                } else {
+                    json!({"error": {"code": 429, "message": "Provider returned error", "metadata": {"provider_code": "rate_limited"}}})
+                };
+                if stream { sse(format!("data: {}\n\n", err)) } else { json_resp(200, err) }
+            }
             B::Err500 => json_resp(500, json!({"error": {"message": "boom"}})),
             B::Empty => Response::builder().status(200).body(Body::empty()).unwrap(),
             B::ErrEvent => sse("data: {\"error\":{\"message\":\"x\"}}\n\n".into()),
@@ -493,9 +583,15 @@ mod tests {
         }
     }
 
+    /// Первый опрос счётчика: осталось 5 запросов, дальше 0.
+    async fn fake_key(AState(f): AState<Arc<Fake>>) -> Response {
+        let left = if f.key_calls.fetch_add(1, Ordering::Relaxed) == 0 { 5 } else { 0 };
+        json_resp(200, json!({"data": {"usage": 0.0, "free_model_daily_requests": {"remaining": left}}}))
+    }
+
     async fn spawn_fake(beh: Vec<(&str, B)>) -> (u16, Arc<Fake>) {
-        let fake = Arc::new(Fake { beh: Mutex::new(beh.into_iter().map(|(k, v)| (k.to_string(), v)).collect()), seen: Mutex::new(vec![]) });
-        let app = Router::new().route("/chat/completions", post(fake_h)).route("/messages", post(fake_h)).with_state(fake.clone());
+        let fake = Arc::new(Fake { key_calls: Default::default(), beh: Mutex::new(beh.into_iter().map(|(k, v)| (k.to_string(), v)).collect()), seen: Mutex::new(vec![]) });
+        let app = Router::new().route("/chat/completions", post(fake_h)).route("/messages", post(fake_h)).route("/key", get(fake_key)).with_state(fake.clone());
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
         tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
@@ -511,6 +607,10 @@ mod tests {
     }
 
     async fn setup(beh: Vec<(&str, B)>, chain: Vec<&str>) -> Env {
+        setup_quota(beh, chain, false).await
+    }
+
+    async fn setup_quota(beh: Vec<(&str, B)>, chain: Vec<&str>, check_quota: bool) -> Env {
         let (up, fake) = spawn_fake(beh).await;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("state.json"));
@@ -521,7 +621,7 @@ mod tests {
             store: store.clone(),
             ledger: dir.path().join("ledger.jsonl"),
             chain_file: None,
-            check_quota: false,
+            check_quota,
             attempts: 4,
             first_byte_timeout: Duration::from_secs(5),
             first_event_timeout: Duration::from_secs(1),
@@ -546,13 +646,109 @@ mod tests {
         (r.status().as_u16(), r.text().await.unwrap())
     }
 
-    #[tokio::test]
-    async fn falls_back_on_429_and_sets_cooldown() {
-        let e = setup(vec![("a:free", B::Err429)], vec!["a:free", "b:free"]).await;
+    /// Модель a отвечает отказом `bad`; ответить должна b. Возвращает длину паузы для a в секундах.
+    async fn pause_after(bad: B) -> f64 {
+        let e = setup(vec![("a:free", bad)], vec!["a:free", "b:free"]).await;
         let (code, body) = post_chat(&e, false).await;
-        assert_eq!(code, 200);
-        assert!(body.contains("b:free"));
-        assert!(e.store.load().cooldown.get("a:free").copied().unwrap_or(0.0) > now_secs() + 1000.0, "429 даёт паузу около 30 минут");
+        assert_eq!((code, body.contains("b:free")), (200, true), "{}", body);
+        let st = e.store.load();
+        assert!(!st.cooldown.contains_key("b:free"));
+        st.cooldown.get("a:free").map(|t| t - now_secs()).unwrap_or(0.0)
+    }
+
+    #[tokio::test]
+    async fn model_429_pauses_that_model_for_as_long_as_the_provider_asks() {
+        let p = pause_after(B::Err429Upstream(Some(20))).await;
+        assert!(p > 10.0 && p <= 20.0, "Retry-After 20: {}", p);
+        let p = pause_after(B::Err429Upstream(Some(1))).await;
+        assert!(p > 5.0 && p <= 10.0, "не меньше 10 секунд: {}", p);
+        let p = pause_after(B::Err429Upstream(Some(999999))).await;
+        assert!(p > 1700.0 && p <= 1800.0, "не больше 30 минут: {}", p);
+        let p = pause_after(B::Err429Upstream(None)).await;
+        assert!(p > 290.0 && p <= 300.0, "без Retry-After 5 минут: {}", p);
+    }
+
+    #[tokio::test]
+    async fn unexplained_429_pauses_the_model_for_a_minute_only() {
+        let p = pause_after(B::Err429).await;
+        assert!(p > 50.0 && p <= 60.0, "{}", p);
+    }
+
+    async fn post_raw(e: &Env) -> reqwest::Response {
+        reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{}/v1/chat/completions", e.port))
+            .bearer_auth(&e.token)
+            .json(&json!({"model": "free-auto", "messages": [{"role": "user", "content": "x"}]}))
+            .send()
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn account_429_pauses_nothing_and_tells_the_client_to_wait() {
+        let e = setup(vec![("a:free", B::Err429Account)], vec!["a:free", "b:free"]).await;
+        let r = post_raw(&e).await;
+        assert_eq!(r.status().as_u16(), 429);
+        assert_eq!(r.headers().get("retry-after").and_then(|v| v.to_str().ok()), Some("30"));
+        let body = r.text().await.unwrap();
+        assert!(body.contains("в минуту"), "{}", body);
+        assert!(e.store.load().cooldown.is_empty(), "модели не виноваты: {:?}", e.store.load().cooldown);
+        assert_eq!(e.fake.seen.lock().unwrap().len(), 1, "перебор моделей только тратит запросы");
+    }
+
+    #[tokio::test]
+    async fn daily_429_says_so_and_does_not_ask_to_retry_soon() {
+        let e = setup(vec![("a:free", B::Err429Daily)], vec!["a:free", "b:free"]).await;
+        let r = post_raw(&e).await;
+        assert_eq!(r.status().as_u16(), 429);
+        assert!(r.headers().get("retry-after").is_none(), "ждать до завтра клиенту незачем");
+        let body = r.text().await.unwrap();
+        assert!(body.contains("на сегодня"), "{}", body);
+        assert!(e.store.load().cooldown.is_empty());
+    }
+
+    #[tokio::test]
+    async fn account_429_is_recognised_without_the_message_text() {
+        for bad in [B::Err429HeaderOnly, B::Err429Generic] {
+            let e = setup(vec![("a:free", bad)], vec!["a:free", "b:free"]).await;
+            let (code, body) = post_chat(&e, false).await;
+            assert_eq!(code, 429, "{}", body);
+            assert!(e.store.load().cooldown.is_empty());
+            assert_eq!(e.fake.seen.lock().unwrap().len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn account_429_inside_a_200_answer_pauses_nothing() {
+        for stream in [true, false] {
+            let e = setup(vec![("a:free", B::Embedded429Account)], vec!["a:free", "b:free"]).await;
+            let (code, body) = post_chat(&e, stream).await;
+            assert_eq!(code, 429, "stream={}: {}", stream, body);
+            let st = e.store.load();
+            assert!(st.cooldown.is_empty() && st.fails.get("a:free").copied().unwrap_or(0) == 0, "{:?} {:?}", st.cooldown, st.fails);
+            assert_eq!(e.fake.seen.lock().unwrap().len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn provider_429_inside_a_200_answer_pauses_only_that_model_without_a_strike() {
+        for stream in [true, false] {
+            let e = setup(vec![("a:free", B::Embedded429Upstream)], vec!["a:free", "b:free"]).await;
+            let (code, body) = post_chat(&e, stream).await;
+            assert_eq!((code, body.contains("b:free")), (200, true), "stream={}: {}", stream, body);
+            let st = e.store.load();
+            let p = st.cooldown.get("a:free").map(|t| t - now_secs()).unwrap_or(0.0);
+            assert!(p > 290.0 && p <= 300.0, "stream={}: {}", stream, p);
+            assert_eq!(st.fails.get("a:free").copied().unwrap_or(0), 0, "три таких отказа не должны давать паузу на 6 часов");
+        }
+    }
+
+    #[tokio::test]
+    async fn account_429_asks_the_counter_whether_the_day_is_spent() {
+        let e = setup_quota(vec![("a:free", B::Err429HeaderOnly)], vec!["a:free"], true).await;
+        let (code, body) = post_chat(&e, false).await;
+        assert_eq!(code, 429);
+        assert!(body.contains("на сегодня"), "{}", body);
     }
 
     #[tokio::test]

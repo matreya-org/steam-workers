@@ -97,14 +97,16 @@ Keep answers short and use the language of the user.
         .put("plugins", JSONArray().put(allowlist))
         .toString()
 
-    fun hasKey(c: Context): Boolean = File(swHome(c), "key").let { it.exists() && it.length() > 20 }
+    /** Есть пригодный ключ. Ключ без лимита, сохранённый прежней версией, пригодным не считается: нужен новый вход. */
+    fun hasKey(c: Context): Boolean = File(swHome(c), "key").let { it.exists() && it.length() > 20 } && !lastSignIn(c).startsWith("NOLIMIT")
 
-    /** Результат последнего входа ("OK limit=0.5 usage=0" или текст ошибки), хранится рядом с ключом. */
+    /** Строка последнего удачного входа ("OK limit=0.5 usage=0"), хранится рядом с ключом. */
     fun lastSignIn(c: Context): String = File(swHome(c), "signin.txt").takeIf { it.exists() }?.readText()?.trim() ?: ""
 
     /**
      * Вход через OpenRouter: запускает `libswrouter.so sign-in`, отдаёт адрес входа в onUrl и строки состояния в onLine.
-     * Возвращает true, если ключ сохранён. Блокирует поток до конца входа (до 10 минут).
+     * Возвращает true, если ключ сохранён (без лимита трат он не сохраняется: приходит строка NOLIMIT).
+     * Блокирует поток до конца входа (до 10 минут).
      */
     fun signIn(c: Context, onUrl: (String) -> Unit, onLine: (String) -> Unit): Boolean {
         return try {
@@ -115,7 +117,7 @@ Keep answers short and use the language of the user.
             p.inputStream.bufferedReader().forEachLine { l ->
                 when {
                     l.startsWith("AUTH_URL ") -> onUrl(l.removePrefix("AUTH_URL ").trim())
-                    l.startsWith("OK ") || l.startsWith("NOLIMIT") -> {
+                    l.startsWith("OK ") -> {
                         ok = true
                         File(swHome(c), "signin.txt").writeText(l)
                         onLine(l)

@@ -24,8 +24,13 @@ pub fn random_token() -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
+/// У ключа есть лимит трат не выше $0.5.
+pub fn has_spend_cap(info: &openrouter::KeyInfo) -> bool {
+    matches!(info.limit, Some(l) if l <= MAX_AGENT_KEY_LIMIT)
+}
+
 /// Ключ есть, предохранитель не сработал, лимит ключа не больше $0.5.
-pub async fn check_ready(require_limit: bool) -> anyhow::Result<(String, openrouter::KeyInfo)> {
+pub async fn check_ready() -> anyhow::Result<(String, openrouter::KeyInfo)> {
     let key = match keystore::get_key() {
         Some(k) => k,
         None => return refused("Ключ OpenRouter не найден. Сохраните его: steam-workers key-set"),
@@ -35,17 +40,11 @@ pub async fn check_ready(require_limit: bool) -> anyhow::Result<(String, openrou
     }
     let c = openrouter::client();
     let info = openrouter::key_info(&c, &openrouter::upstream_base(), &key).await?;
-    if require_limit {
-        match info.limit {
-            Some(l) if l <= MAX_AGENT_KEY_LIMIT => {}
-            _ => {
-                return refused(format!(
-                    "У ключа нет лимита трат не выше ${}. Агент работает от вашего пользователя и мог бы прочитать ключ, поэтому лимит обязателен: \
-                     создайте на openrouter.ai/settings/keys ключ с Credit limit 0.5 и сохраните его: steam-workers key-set",
-                    MAX_AGENT_KEY_LIMIT
-                ))
-            }
-        }
+    if !has_spend_cap(&info) {
+        return refused(format!(
+            "У ключа нет лимита трат не выше ${}, а агент мог бы его прочитать. Войдите через OpenRouter ещё раз или сохраните ключ с Credit limit 0.5: steam-workers key-set",
+            MAX_AGENT_KEY_LIMIT
+        ));
     }
     Ok((key, info))
 }
@@ -260,7 +259,7 @@ pub async fn launch(target: &str) -> anyhow::Result<()> {
 
 pub async fn launch_with(target: &str, say: &(dyn Fn(String) + Send + Sync)) -> anyhow::Result<()> {
     paths::ensure()?;
-    let (key, info) = check_ready(true).await?;
+    let (key, info) = check_ready().await?;
     let store = Store::new(paths::state_file());
     store.update(|s| {
         if s.usage_baseline.is_none() {

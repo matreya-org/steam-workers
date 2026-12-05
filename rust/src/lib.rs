@@ -10,6 +10,7 @@ pub mod mcp;
 pub mod oauth;
 pub mod openrouter;
 pub mod paths;
+pub mod ratelimit;
 pub mod research;
 pub mod router;
 pub mod state;
@@ -86,7 +87,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Some(Cmd::Launch { target }) => launch::launch(&target).await,
         Some(Cmd::Router) => {
-            let (key, _) = launch::check_ready(false).await?;
+            let (key, _) = launch::check_ready().await?;
             let r = launch::start_router(key).await?;
             println!("{}", serde_json::json!({"port": r.port, "token": r.token}));
             tokio::signal::ctrl_c().await?;
@@ -139,11 +140,16 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             .await?;
             let key = keystore::clean_key(&raw).map_err(SwError::Refused)?;
             let info = openrouter::key_info(&openrouter::client(), &openrouter::upstream_base(), &key).await?;
-            keystore::set_key(&key)?;
-            match info.limit {
-                Some(l) if l <= launch::MAX_AGENT_KEY_LIMIT => println!("OK limit={} usage={}", l, info.usage),
-                _ => println!("NOLIMIT usage={}", info.usage),
+            if !launch::has_spend_cap(&info) {
+                // не сохраняем вовсе: файл ключа читаем агентом, даже пока роутер работает со старым ключом
+                println!("NOLIMIT usage={}", info.usage);
+                return errors::refused(format!(
+                    "Ключ без лимита трат не выше ${} не сохранён. Войдите ещё раз и оставьте этот лимит на странице OpenRouter; лишний ключ можно удалить на openrouter.ai/settings/keys",
+                    launch::MAX_AGENT_KEY_LIMIT
+                ));
             }
+            keystore::set_key(&key)?;
+            println!("OK limit={} usage={}", info.limit.unwrap_or_default(), info.usage);
             Ok(())
         }
         Some(Cmd::Status) => {
