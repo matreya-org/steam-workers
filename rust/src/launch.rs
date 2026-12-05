@@ -86,18 +86,46 @@ pub async fn start_router(key: String) -> anyhow::Result<Running> {
 }
 
 // ---------- конфигурации ----------
+/// Фильтр моделей OpenCode: плагин, оставляющий только модели без обучения на запросах.
+pub const FREE_ALLOWLIST_JS: &str = include_str!("../assets/free-allowlist.js");
+/// Папка плагина рядом с opencode.json (путь в настройках относительный, чтобы не зависеть от вида путей в ОС).
+pub const FREE_ALLOWLIST_DIR: &str = "steamworkers-free-allowlist";
+/// Второй слой на случай, если новая версия OpenCode не загрузит плагин: известные модели, которые хранят запросы или учатся на них.
+/// Android не нужен: там версия OpenCode закреплена, а список моделей проверяет сборка.
+const OPENCODE_TRAINING_MODELS: [&str; 10] = [
+    "big-pickle", "flint-40b-free", "iceman-free", "mimo-v2.6-flash-free", "nemotron-3.5-lightning-free",
+    "nemotron-3.5-super-vl-free", "seaglass-alpha-free", "subq-savant-1.4-free", "tidepool-alpha-free", "tinsel-alpha-free",
+];
+
+/// Настройки OpenCode. Основная модель и служебные запросы идут через наш роутер. Дополнительно открыты бесплатные модели
+/// самого OpenCode (выбираются вручную): подключать аккаунты запрещено, поэтому платные модели остаются выключенными.
 pub fn opencode_config(port: u16, token: &str) -> Value {
+    let hidden: serde_json::Map<String, Value> = OPENCODE_TRAINING_MODELS.iter().map(|m| (m.to_string(), json!({"disabled": true}))).collect();
     json!({
         "$schema": "https://opencode.ai/config.json",
         "model": format!("steamworkers/{}", VIRTUAL_MODEL),
         "small_model": format!("steamworkers/{}", VIRTUAL_MODEL),
-        "enabled_providers": ["steamworkers"],
-        "providers": {"steamworkers": {
-            "name": "Steam Workers", "package": "@ai-sdk/openai-compatible",
-            "settings": {"baseURL": format!("http://127.0.0.1:{}/v1", port), "apiKey": token},
-            "models": {VIRTUAL_MODEL: {"name": "Free (auto)"}}
-        }}
+        "enabled_providers": ["steamworkers", "opencode"],
+        "providers": {
+            "steamworkers": {
+                "name": "Steam Workers", "package": "@ai-sdk/openai-compatible",
+                "settings": {"baseURL": format!("http://127.0.0.1:{}/v1", port), "apiKey": token},
+                "models": {VIRTUAL_MODEL: {"name": "Free (auto)"}}
+            },
+            "opencode": {"models": hidden}
+        },
+        "policies": [
+            {"action": "integration.connect", "resource": "*", "effect": "deny"},
+            {"action": "integration.use", "resource": "opencode#*", "effect": "deny"}
+        ],
+        "plugins": [format!("./{}", FREE_ALLOWLIST_DIR)]
     })
+}
+
+fn write_free_allowlist(cfg_dir: &std::path::Path) -> std::io::Result<()> {
+    let dir = cfg_dir.join(FREE_ALLOWLIST_DIR);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("index.js"), FREE_ALLOWLIST_JS)
 }
 
 pub fn claude_env(port: u16, token: &str) -> Vec<(String, String)> {
@@ -255,6 +283,7 @@ pub async fn launch_with(target: &str, say: &(dyn Fn(String) + Send + Sync)) -> 
             if !servers.is_empty() {
                 conf["mcp"] = json!({"servers": servers});
             }
+            write_free_allowlist(&cfg_dir)?;
             std::fs::write(cfg_dir.join("opencode.json"), serde_json::to_string_pretty(&conf)?)?;
             let mut cmd = Command::new(&exe);
             // изолированная домашняя папка без системной связки ключей: Electron иначе просит «связку ключей» (macOS) или хранилище паролей (Linux)
@@ -315,4 +344,36 @@ pub async fn launch_with(target: &str, say: &(dyn Fn(String) + Send + Sync)) -> 
     say("Расход за сессию: 0.".to_string());
     let _ = run.inner;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opencode_config_keeps_paid_and_training_models_closed() {
+        let c = opencode_config(1234, "t");
+        assert_eq!(c["model"], "steamworkers/free-auto");
+        assert_eq!(c["small_model"], "steamworkers/free-auto");
+        assert_eq!(c["enabled_providers"], json!(["steamworkers", "opencode"]));
+        // своего ключа и платных настроек у провайдера opencode нет
+        assert!(c["providers"]["opencode"].get("settings").is_none());
+        let hidden = c["providers"]["opencode"]["models"].as_object().unwrap();
+        assert!(hidden.values().all(|m| m == &json!({"disabled": true})));
+        let rules = c["policies"].as_array().unwrap();
+        assert!(rules.contains(&json!({"action": "integration.connect", "resource": "*", "effect": "deny"})));
+        assert!(rules.contains(&json!({"action": "integration.use", "resource": "opencode#*", "effect": "deny"})));
+        assert_eq!(c["plugins"], json!(["./steamworkers-free-allowlist"]));
+    }
+
+    #[test]
+    fn allowlist_plugin_and_hidden_list_do_not_overlap() {
+        for m in ["deepseek-v4.1-flash-free", "hy4-flash-free"] {
+            assert!(FREE_ALLOWLIST_JS.contains(m));
+            assert!(!OPENCODE_TRAINING_MODELS.contains(&m));
+        }
+        for m in OPENCODE_TRAINING_MODELS {
+            assert!(!FREE_ALLOWLIST_JS.contains(m));
+        }
+    }
 }

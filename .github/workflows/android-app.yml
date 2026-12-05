@@ -41,10 +41,30 @@ jobs:
           set -u
           export HOME=$RUNNER_TEMP/h; mkdir -p $HOME
           export OPENCODE_PASSWORD=probe-pass OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_FILEWATCHER_DISABLE=1 OPENCODE_DISABLE_FFF=1 SW_PORT=4098
-          (timeout 40 bun ocout/steamworkers-entry.js > $RUNNER_TEMP/b.log 2>&1 &)
+          # настройки того же вида, что собирает Engine.kt: роутер, бесплатные модели OpenCode и фильтр-плагин
+          mkdir -p $RUNNER_TEMP/allow; cp rust/assets/free-allowlist.js $RUNNER_TEMP/allow/index.js
+          export OPENCODE_CONFIG_CONTENT='{"model":"steamworkers/free-auto","small_model":"steamworkers/free-auto","enabled_providers":["steamworkers","opencode"],"providers":{"steamworkers":{"name":"Steam Workers","package":"@ai-sdk/openai-compatible","settings":{"baseURL":"http://127.0.0.1:9/v1","apiKey":"x"},"models":{"free-auto":{"name":"Free (auto)"}}}},"policies":[{"action":"integration.connect","resource":"*","effect":"deny"},{"action":"integration.use","resource":"opencode#*","effect":"deny"}],"plugins":["'"$RUNNER_TEMP"'/allow"]}'
+          (timeout 90 bun ocout/steamworkers-entry.js > $RUNNER_TEMP/b.log 2>&1 &)
           sleep 15
           for p in / /openapi.json; do printf "%s -> " "$p"; curl -s -o /dev/null -w "%{http_code} %{size_download}\n" --max-time 8 -u opencode:probe-pass "http://127.0.0.1:4098$p"; done
           curl -s -o /dev/null -w "%{http_code}" --max-time 8 http://127.0.0.1:4098/ | grep -q 200
+          # Список моделей: свой роутер на месте, из OpenCode видны только разрешённые (список загружается не сразу)
+          cat > $RUNNER_TEMP/models.py <<'PY'
+          import json, sys
+          allow = {"deepseek-v4.1-flash-free", "hy4-flash-free"}
+          found = {(m["providerID"], m["id"]) for m in json.load(sys.stdin)["data"]}
+          print("models:", sorted(found))
+          opencode = {i for p, i in found if p == "opencode"}
+          other = {p for p, _ in found} - {"opencode", "steamworkers"}
+          ok = ("steamworkers", "free-auto") in found and opencode and opencode <= allow and not other
+          sys.exit(0 if ok else 1)
+          PY
+          ok=
+          for i in $(seq 12); do
+            if curl -s --max-time 8 -u opencode:probe-pass http://127.0.0.1:4098/api/model | python3 -I $RUNNER_TEMP/models.py; then ok=1; break; fi
+            sleep 4
+          done
+          test -n "$ok" || { tail -20 $RUNNER_TEMP/b.log; exit 1; }
       - name: Smoke test the site preview server
         run: |
           set -eu
@@ -119,7 +139,9 @@ jobs:
           name: opencode-server-bundle
           path: android/app/src/main/assets/oc
       - name: Site preview server goes into the assets next to the OpenCode bundle
-        run: cp android/opencode/preview-server.js android/app/src/main/assets/preview-server.js
+        run: |
+          cp android/opencode/preview-server.js android/app/src/main/assets/preview-server.js
+          cp rust/assets/free-allowlist.js android/app/src/main/assets/free-allowlist.js
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
         with:
           gradle-version: "8.10.2"

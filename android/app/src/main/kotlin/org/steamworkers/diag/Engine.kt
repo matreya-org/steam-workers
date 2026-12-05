@@ -1,6 +1,7 @@
 package org.steamworkers.diag
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -13,6 +14,8 @@ object Engine {
 
     fun swHome(c: Context) = File(c.filesDir, "swhome").apply { mkdirs() }
     fun ocDir(c: Context) = File(c.filesDir, "oc")
+    /** Плагин-фильтр моделей OpenCode (тот же файл, что и в десктопной программе). */
+    fun allowlistDir(c: Context) = File(ocDir(c), "free-allowlist")
     fun ocHome(c: Context) = File(c.filesDir, "ochome").apply { mkdirs() }
     fun workspace(c: Context) = File(c.filesDir, "workspace").apply { mkdirs() }
 
@@ -35,6 +38,8 @@ object Engine {
             c.assets.open("oc/$name").use { input -> File(dir, name).outputStream().use { input.copyTo(it) } }
         }
         c.assets.open("preview-server.js").use { input -> File(dir, "preview-server.js").outputStream().use { input.copyTo(it) } }
+        val allow = allowlistDir(c).apply { mkdirs() }
+        c.assets.open("free-allowlist.js").use { input -> File(allow, "index.js").outputStream().use { input.copyTo(it) } }
         marker.writeText(stamp)
     }
 
@@ -72,17 +77,24 @@ Tools: the shell has `bun` and `bunx` (a JavaScript runtime and package manager)
 Keep answers short and use the language of the user.
 """
 
-    /** Настройки OpenCode: один провайдер, наш роутер, модель free-auto (как в десктопной программе). */
-    fun openCodeConfig(port: Int, token: String): String = JSONObject()
+    /**
+     * Настройки OpenCode: основная модель free-auto через наш роутер (как в десктопной программе). Дополнительно открыты
+     * бесплатные модели самого OpenCode без обучения на запросах; подключать аккаунты запрещено, платные модели выключены.
+     */
+    fun openCodeConfig(port: Int, token: String, allowlist: String): String = JSONObject()
         .put("\$schema", "https://opencode.ai/config.json")
         .put("model", "steamworkers/free-auto")
         .put("small_model", "steamworkers/free-auto")
-        .put("enabled_providers", org.json.JSONArray().put("steamworkers"))
+        .put("enabled_providers", JSONArray().put("steamworkers").put("opencode"))
         .put("providers", JSONObject().put("steamworkers", JSONObject()
             .put("name", "Steam Workers")
             .put("package", "@ai-sdk/openai-compatible")
             .put("settings", JSONObject().put("baseURL", "http://127.0.0.1:$port/v1").put("apiKey", token))
             .put("models", JSONObject().put("free-auto", JSONObject().put("name", "Free (auto)")))))
+        .put("policies", JSONArray()
+            .put(JSONObject().put("action", "integration.connect").put("resource", "*").put("effect", "deny"))
+            .put(JSONObject().put("action", "integration.use").put("resource", "opencode#*").put("effect", "deny")))
+        .put("plugins", JSONArray().put(allowlist))
         .toString()
 
     fun hasKey(c: Context): Boolean = File(swHome(c), "key").let { it.exists() && it.length() > 20 }

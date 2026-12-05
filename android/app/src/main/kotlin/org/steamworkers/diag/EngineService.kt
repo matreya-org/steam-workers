@@ -105,7 +105,7 @@ class EngineService : Service() {
             env["OPENCODE_FILEWATCHER_DISABLE"] = "1"
             env["OPENCODE_DISABLE_FFF"] = "1"
             env["OPENCODE_DISABLE_CLAUDE_CODE"] = "1"
-            env["OPENCODE_CONFIG_CONTENT"] = Engine.openCodeConfig(rport, rtoken)
+            env["OPENCODE_CONFIG_CONTENT"] = Engine.openCodeConfig(rport, rtoken, Engine.allowlistDir(this).path)
             env["SW_PORT"] = ocPort.toString()
             opb.redirectErrorStream(true)
             opb.redirectOutput(File(filesDir, "opencode.log"))
