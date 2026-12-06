@@ -1384,3 +1384,13 @@ fn request_without_report_stays_running() {
     flow::settle_request(&d.env, &id, "a", &done).unwrap();
     assert_eq!((d.stored(&id).state, d.stored(&id).report.as_deref()), (RState::Done, Some("0123456789abcdef")));
 }
+
+#[test]
+fn created_time_survives_save_and_load() {
+    // на Windows CI время заявки после записи и чтения отличалось в последнем знаке
+    let d = desk();
+    let f = d.file("proj/notes.md", 50);
+    let id = request::create(&d.env, &f).unwrap().id;
+    d.rewrite(&id, |v| v["created"] = json!(1796532696.0387685_f64));
+    assert_eq!(request::get(&d.env, &id).unwrap().created, 1796532696.0387685_f64);
+}
