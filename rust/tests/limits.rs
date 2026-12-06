@@ -246,7 +246,12 @@ async fn new_sign_in_clears_the_spending_stop() {
 // ---------- новая папка проекта ----------
 
 fn new_project(root: &Path, name: &str) -> (Option<i32>, String, String) {
-    let o = Command::new(BIN).arg("new-project").arg(root).arg("--").arg(name).output().unwrap();
+    // Своя папка данных и файловое хранилище: иначе запуск переносит настоящие ~/.steam-workers и связку ключей.
+    let o = Command::new(BIN)
+        .env("COSMOCODER_HOME", root.join(".data"))
+        .env("COSMOCODER_KEYSTORE", "file")
+        .arg("new-project").arg(root).arg("--").arg(name)
+        .output().unwrap();
     (o.status.code(), String::from_utf8_lossy(&o.stdout).trim().to_string(), String::from_utf8_lossy(&o.stderr).trim().to_string())
 }
 

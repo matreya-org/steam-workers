@@ -57,3 +57,33 @@ fn facts_request_does_not_migrate() {
     assert!(!home.join(".cosmo-coder").exists());
     assert!(!old.join(".keyring-migrated").exists());
 }
+
+#[test]
+fn simultaneous_first_launches_all_read_the_moved_folder() {
+    // окно и командная строка могут стартовать одновременно: перенос делает один, остальные берут новую папку
+    for _ in 0..5 {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().canonicalize().unwrap();
+        let old = old_install(&home);
+        let kids: Vec<_> = (0..6)
+            .map(|_| {
+                Command::new(BIN)
+                    .arg("status")
+                    .env_remove("COSMOCODER_HOME")
+                    .env_remove("STEAMWORKERS_HOME")
+                    .env("HOME", &home)
+                    .env("COSMOCODER_KEYSTORE", "file")
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        for k in kids {
+            let out = String::from_utf8_lossy(&k.wait_with_output().unwrap().stdout).to_string();
+            assert!(out.contains("СРАБОТАЛ"), "каждый запуск видит перенесённые данные: {out}");
+        }
+        assert!(!old.exists(), "пустая старая папка не должна появляться");
+        assert!(home.join(".cosmo-coder/state.json").is_file());
+    }
+}

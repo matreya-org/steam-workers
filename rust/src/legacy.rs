@@ -67,6 +67,8 @@ pub fn migrate_dir(old: &Path, new: &Path) -> DirMove {
         (true, true) => DirMove::BothExist,
         (true, false) => match std::fs::rename(old, new) {
             Ok(()) => DirMove::Moved,
+            // одновременный запуск успел перенести папку раньше
+            Err(_) if !exists(old) && exists(new) => DirMove::AlreadyNew,
             Err(e) => DirMove::Failed(e.to_string()),
         },
     }
