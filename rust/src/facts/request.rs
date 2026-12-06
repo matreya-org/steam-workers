@@ -255,10 +255,11 @@ pub fn app_alive(env: &Env) -> bool {
 pub fn recover(env: &Env, _lock: &WindowLock, instance: &str) {
     for r in all(env) {
         let Some(owner) = r.owner.as_deref() else { continue };
-        if r.state == State::Running && owner != instance {
-            if let Err(e) = set_state(env, &r.id, State::Interrupted, None, None) {
-                eprintln!("Заявка {} не отмечена прерванной: {e}", r.id);
-            }
+        if r.state == State::Running
+            && owner != instance
+            && let Err(e) = set_state(env, &r.id, State::Interrupted, None, None)
+        {
+            eprintln!("Заявка {} не отмечена прерванной: {e}", r.id);
         }
     }
 }

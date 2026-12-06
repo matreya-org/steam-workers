@@ -72,18 +72,45 @@ pub fn get_search_key() -> Option<(SearchService, String)> {
     read_search_file(&paths::data_dir().join("search-key"))
 }
 
+/// Сохраняет ключ поиска так, чтобы действовала ровно одна копия: при записи в системное хранилище старый файл
+/// удаляется, при записи в файл удаляется запись хранилища. В конце ключ читается обратно.
 pub fn set_search_key(service: SearchService, key: &str) -> anyhow::Result<()> {
+    let text = search_json(service, key)?;
+    let saved = search_to_keyring(&text)?;
+    if !saved {
+        paths::ensure()?;
+        write_search_file(&paths::data_dir().join("search-key"), service, key)?;
+    }
+    if get_search_key() != Some((service, strip_key(key))) {
+        anyhow::bail!("Ключ поиска не сохранился: старый ключ мешает. Перезапустите Cosmo Coder и сохраните ещё раз.");
+    }
+    Ok(())
+}
+
+/// `true` — ключ записан в системное хранилище и прочитан обратно (старый файл тогда удалён).
+/// Иначе запись хранилища удаляется: старая копия там перебивала бы файл.
+fn search_to_keyring(text: &str) -> anyhow::Result<bool> {
     #[cfg(not(target_os = "android"))]
     if !file_only() {
-        let text = search_json(service, key)?;
         if let Ok(e) = keyring::Entry::new(SERVICE, SEARCH_ACCOUNT) {
-            if e.set_password(&text).is_ok() && e.get_password().map(|p| p == text).unwrap_or(false) {
-                return Ok(());
+            if e.set_password(text).is_ok() && e.get_password().map(|p| p == text).unwrap_or(false) {
+                drop_search_file(&paths::data_dir())?;
+                return Ok(true);
             }
+            // нет записи — не ошибка
+            let _ = e.delete_credential();
         }
     }
-    paths::ensure()?;
-    write_search_file(&paths::data_dir().join("search-key"), service, key)
+    let _ = text;
+    Ok(false)
+}
+
+/// Убирает запасной файл ключа поиска; файла нет — не ошибка.
+fn drop_search_file(data_dir: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_file(data_dir.join("search-key")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -171,5 +198,19 @@ mod tests {
         assert_eq!(read_search_file(&f), None);
         std::fs::write(&f, "{\"service\":\"exa\",\"key\":\"\"}").unwrap();
         assert_eq!(read_search_file(&f), None);
+    }
+
+    #[test]
+    fn drop_search_file_removes_old_copy() {
+        let d = tempfile::tempdir().unwrap();
+        write_search_file(&d.path().join("search-key"), SearchService::Exa, "old").unwrap();
+        drop_search_file(d.path()).unwrap();
+        assert!(!d.path().join("search-key").exists());
+        drop_search_file(d.path()).unwrap();
+    }
+
+    #[test]
+    fn empty_search_key_is_refused() {
+        assert!(search_json(SearchService::Parallel, "  «» ").is_err());
     }
 }
