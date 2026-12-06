@@ -1,18 +1,18 @@
 [package]
-name = "steam-workers"
+name = "cosmo-coder"
 version = "0.2.1"
 edition = "2024"
 
 [lib]
-name = "steam_workers"
+name = "cosmo_coder"
 path = "src/lib.rs"
 
 [[bin]]
-name = "steam-workers"
+name = "cosmo-coder"
 path = "src/main.rs"
 
 [[bin]]
-name = "steam-workers-gui"
+name = "cosmo-coder-gui"
 path = "src/bin/gui.rs"
 
 [features]

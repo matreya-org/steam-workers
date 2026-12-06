@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 
-const BIN: &str = env!("CARGO_BIN_EXE_steam-workers");
+const BIN: &str = env!("CARGO_BIN_EXE_cosmo-coder");
 
 #[derive(Default)]
 struct Site {
@@ -101,13 +101,13 @@ async fn serve(site: Site) -> (u16, Arc<Site>) {
 fn cmd(home: &Path, port: u16) -> Command {
     let base = format!("http://127.0.0.1:{}", port);
     let mut c = Command::new(BIN);
-    c.env("STEAMWORKERS_HOME", home)
-        .env("STEAMWORKERS_KEYSTORE", "file")
-        .env("STEAMWORKERS_GITHUB_WEB", &base)
-        .env("STEAMWORKERS_GITHUB_API", format!("{}/gh", base))
-        .env("STEAMWORKERS_GITLAB", &base)
-        .env("STEAMWORKERS_GITHUB_CLIENT_ID", "gh-client")
-        .env("STEAMWORKERS_GITLAB_CLIENT_ID", "gl-client");
+    c.env("COSMOCODER_HOME", home)
+        .env("COSMOCODER_KEYSTORE", "file")
+        .env("COSMOCODER_GITHUB_WEB", &base)
+        .env("COSMOCODER_GITHUB_API", format!("{}/gh", base))
+        .env("COSMOCODER_GITLAB", &base)
+        .env("COSMOCODER_GITHUB_CLIENT_ID", "gh-client")
+        .env("COSMOCODER_GITLAB_CLIENT_ID", "gl-client");
     c
 }
 
@@ -286,14 +286,14 @@ async fn real_git_gets_the_password_through_the_agent_environment() {
     let home = tempfile::tempdir().unwrap();
     run(home.path(), port, &["connect", "gitlab"], "").await;
     let base = format!("http://127.0.0.1:{}", port);
-    let env = steam_workers::launch::git_env(Path::new(BIN), home.path(), &[base.clone()]);
+    let env = cosmo_coder::launch::git_env(Path::new(BIN), home.path(), &[base.clone()]);
     let mut git = Command::new("git");
     git.args(["credential", "fill"])
         .envs(env)
         .env("HOME", home.path())
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("STEAMWORKERS_GITLAB", &base)
-        .env("STEAMWORKERS_GITLAB_CLIENT_ID", "gl-client")
+        .env("COSMOCODER_GITLAB", &base)
+        .env("COSMOCODER_GITLAB_CLIENT_ID", "gl-client")
         .current_dir(home.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -434,15 +434,15 @@ async fn publish_wants_a_folder() {
 fn agent_notes_are_added_updated_and_never_wipe_the_users_file() {
     let d = tempfile::tempdir().unwrap();
     let f = d.path().join("AGENTS.md");
-    steam_workers::launch::write_git_notes(&f, Path::new("/old/steam-workers")).unwrap();
+    cosmo_coder::launch::write_git_notes(&f, Path::new("/old/cosmo-coder")).unwrap();
     std::fs::write(&f, format!("mine\n{}tail\n", std::fs::read_to_string(&f).unwrap())).unwrap();
-    steam_workers::launch::write_git_notes(&f, Path::new("/new/steam-workers")).unwrap();
+    cosmo_coder::launch::write_git_notes(&f, Path::new("/new/cosmo-coder")).unwrap();
     let t = std::fs::read_to_string(&f).unwrap();
-    assert!(t.starts_with("mine\n") && t.contains("tail") && t.contains("/new/steam-workers") && !t.contains("/old/"), "{}", t);
+    assert!(t.starts_with("mine\n") && t.contains("tail") && t.contains("/new/cosmo-coder") && !t.contains("/old/"), "{}", t);
     assert_eq!(t.matches("## GitHub and GitLab").count(), 1, "{}", t);
     let cp1251: &[u8] = b"\xcf\xf0\xe0\xe2\xe8\xeb\xe0";
     std::fs::write(&f, cp1251).unwrap();
-    steam_workers::launch::write_git_notes(&f, Path::new("/new/steam-workers")).unwrap();
+    cosmo_coder::launch::write_git_notes(&f, Path::new("/new/cosmo-coder")).unwrap();
     assert_eq!(std::fs::read(&f).unwrap(), cp1251, "непонятный файл не трогаем");
 }
 
@@ -451,7 +451,7 @@ fn agent_notes_replace_the_section_of_the_old_name() {
     let d = tempfile::tempdir().unwrap();
     let f = d.path().join("AGENTS.md");
     std::fs::write(&f, "mine\n<!-- steam-workers git -->\nold text /old/exe\n<!-- /steam-workers git -->\ntail\n").unwrap();
-    steam_workers::launch::write_git_notes(&f, Path::new("/new/exe")).unwrap();
+    cosmo_coder::launch::write_git_notes(&f, Path::new("/new/exe")).unwrap();
     let t = std::fs::read_to_string(&f).unwrap();
     assert!(t.starts_with("mine\n") && t.ends_with("tail\n") && t.contains("/new/exe"), "{}", t);
     assert!(!t.contains("steam-workers") && !t.contains("/old/exe"), "{}", t);
@@ -463,7 +463,7 @@ fn agent_notes_merge_old_and_new_sections_into_one() {
     let d = tempfile::tempdir().unwrap();
     let f = d.path().join("AGENTS.md");
     std::fs::write(&f, "<!-- cosmo-coder git -->\nnew /a\n<!-- /cosmo-coder git -->\nmid\n<!-- steam-workers git -->\nold /b\n<!-- /steam-workers git -->\nend\n").unwrap();
-    steam_workers::launch::write_git_notes(&f, Path::new("/c/exe")).unwrap();
+    cosmo_coder::launch::write_git_notes(&f, Path::new("/c/exe")).unwrap();
     let t = std::fs::read_to_string(&f).unwrap();
     assert_eq!(t.matches("## GitHub and GitLab").count(), 1, "{}", t);
     assert!(t.contains("mid\n") && t.contains("end\n") && t.contains("/c/exe") && !t.contains("steam-workers"), "{}", t);
@@ -471,7 +471,7 @@ fn agent_notes_merge_old_and_new_sections_into_one() {
 
 #[test]
 fn commit_signature_of_the_old_name_is_rewritten() {
-    use steam_workers::{gitconnect::Host, launch::write_git_identity};
+    use cosmo_coder::{gitconnect::Host, launch::write_git_identity};
     let d = tempfile::tempdir().unwrap();
     let f = d.path().join(".gitconfig");
     std::fs::write(&f, "# steam-workers\n[user]\n\tname = old\n").unwrap();
@@ -482,7 +482,7 @@ fn commit_signature_of_the_old_name_is_rewritten() {
 
 #[test]
 fn commit_signature_follows_the_connected_account() {
-    use steam_workers::{gitconnect::Host, launch::write_git_identity};
+    use cosmo_coder::{gitconnect::Host, launch::write_git_identity};
     let d = tempfile::tempdir().unwrap();
     let f = d.path().join(".gitconfig");
     write_git_identity(&f, Host::GitHub, "first", Some(1)).unwrap();

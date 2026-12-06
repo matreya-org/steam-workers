@@ -110,7 +110,7 @@ fn json_resp(code: u16, v: Value) -> Response {
 
 fn error_resp(kind: Kind, code: u16, msg: &str) -> Response {
     match kind {
-        Kind::OpenAi => json_resp(code, json!({"error": {"message": msg, "type": "steam_workers_error", "code": code}})),
+        Kind::OpenAi => json_resp(code, json!({"error": {"message": msg, "type": "cosmo_coder_error", "code": code}})),
         Kind::Anthropic => json_resp(code, json!({"type": "error", "error": {"type": "api_error", "message": msg}})),
     }
 }

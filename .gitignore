@@ -1,6 +1,6 @@
 __pycache__/
 *.pyc
-.steam-workers/
+.cosmo-coder/
 *.bak-*
 key
 state.json
@@ -19,3 +19,4 @@ android/app/build/
 android/app/src/main/jniLibs/
 android/local.properties
 android/app/src/main/assets/
+.steam-workers/

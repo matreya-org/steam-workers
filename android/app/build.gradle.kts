@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "org.steamworkers.diag"
+    namespace = "org.cosmocoder.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "org.steamworkers.app"
+        applicationId = "org.cosmocoder.app"
         minSdk = 26
         targetSdk = 35
         // versionCode растёт с каждой сборкой в CI (номер запуска), иначе обновление поверх не встанет

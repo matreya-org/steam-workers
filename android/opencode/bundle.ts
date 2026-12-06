@@ -55,7 +55,7 @@ const natives: BunPlugin = {
 }
 
 const result = await Bun.build({
-  entrypoints: [path.resolve(import.meta.dirname, "../src/steamworkers-entry.ts")],
+  entrypoints: [path.resolve(import.meta.dirname, "../src/cosmocoder-entry.ts")],
   outdir: out,
   target: "bun",
   format: "esm",

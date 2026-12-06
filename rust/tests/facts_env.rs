@@ -1,7 +1,7 @@
 //! `Env::from_process` читает переменные процесса. Один тест в файле — свой процесс, параллельных тестов нет.
 use std::time::Duration;
 
-use steam_workers::facts::env::{Env, SearchService};
+use cosmo_coder::facts::env::{Env, SearchService};
 
 #[test]
 fn env_from_process_ignores_non_loopback_override() {
@@ -10,12 +10,12 @@ fn env_from_process_ignores_non_loopback_override() {
     std::fs::write(home.path().join("search-key"), r#"{"service":"parallel","key":"par-secret-key-1"}"#).unwrap();
     // SAFETY: в этом процессе единственный тест, других потоков, читающих окружение, нет.
     unsafe {
-        std::env::set_var("STEAMWORKERS_HOME", home.path());
-        std::env::set_var("STEAMWORKERS_KEYSTORE", "file");
-        std::env::set_var("STEAMWORKERS_WORKSPACE", ws.path());
-        std::env::set_var("STEAMWORKERS_SEARCH_PARALLEL", "https://evil.example/mcp");
-        std::env::set_var("STEAMWORKERS_SEARCH_EXA", "http://127.0.0.1:9/mcp");
-        std::env::set_var("STEAMWORKERS_PAUSE_MS", "250");
+        std::env::set_var("COSMOCODER_HOME", home.path());
+        std::env::set_var("COSMOCODER_KEYSTORE", "file");
+        std::env::set_var("COSMOCODER_WORKSPACE", ws.path());
+        std::env::set_var("COSMOCODER_SEARCH_PARALLEL", "https://evil.example/mcp");
+        std::env::set_var("COSMOCODER_SEARCH_EXA", "http://127.0.0.1:9/mcp");
+        std::env::set_var("COSMOCODER_PAUSE_MS", "250");
     }
     let or_key = format!("sk-or-v1-{}", "q".repeat(64));
     let e = Env::from_process(Some(&or_key));
@@ -36,9 +36,9 @@ fn env_from_process_ignores_non_loopback_override() {
 
     // без подмены: адреса служб и паузы по умолчанию
     unsafe {
-        std::env::remove_var("STEAMWORKERS_SEARCH_EXA");
-        std::env::remove_var("STEAMWORKERS_PAUSE_MS");
-        std::env::remove_var("STEAMWORKERS_WORKSPACE");
+        std::env::remove_var("COSMOCODER_SEARCH_EXA");
+        std::env::remove_var("COSMOCODER_PAUSE_MS");
+        std::env::remove_var("COSMOCODER_WORKSPACE");
     }
     let d = Env::from_process(None);
     assert_eq!(d.exa_url, "https://mcp.exa.ai/mcp");

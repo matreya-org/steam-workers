@@ -135,7 +135,7 @@ impl App {
         let app = App {
             rt,
             shared: Arc::new(Mutex::new(Shared::default())),
-            page: match std::env::var("STEAMWORKERS_PAGE").as_deref() {
+            page: match std::env::var("COSMOCODER_PAGE").as_deref() {
                 Ok("code") => Page::Code,
                 Ok("facts") => Page::Facts,
                 Ok("status") => Page::Status,
@@ -732,7 +732,7 @@ impl App {
         ui.separator();
         self.facts.expert_ui(ui);
         ui.separator();
-        ui.label("Команды в терминале: steam-workers launch opencode · launch claude · status · chain · router.");
+        ui.label("Команды в терминале: cosmo-coder launch opencode · launch claude · status · chain · router.");
         self.note_ui(ui, &s);
     }
 }

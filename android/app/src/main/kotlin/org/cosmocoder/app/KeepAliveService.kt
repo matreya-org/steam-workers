@@ -1,4 +1,4 @@
-package org.steamworkers.diag
+package org.cosmocoder.app
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -33,6 +33,6 @@ class KeepAliveService : Service() {
 
     companion object {
         private const val CHANNEL = "signin"
-        const val ACTION_STOP = "org.steamworkers.diag.STOP"
+        const val ACTION_STOP = "org.cosmocoder.app.STOP"
     }
 }

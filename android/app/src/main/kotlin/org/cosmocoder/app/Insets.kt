@@ -1,4 +1,4 @@
-package org.steamworkers.diag
+package org.cosmocoder.app
 
 import android.os.Build
 import android.view.View

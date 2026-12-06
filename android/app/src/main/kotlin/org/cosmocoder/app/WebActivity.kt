@@ -1,4 +1,4 @@
-package org.steamworkers.diag
+package org.cosmocoder.app
 
 import android.annotation.SuppressLint
 import android.app.Activity

@@ -27,7 +27,7 @@ use clap::{Parser, Subcommand};
 use errors::SwError;
 
 #[derive(Parser)]
-#[command(name = "steam-workers", version, about = "Бесплатные нейросети с автопереключением моделей")]
+#[command(name = "cosmo-coder", version, about = "Бесплатные нейросети с автопереключением моделей")]
 struct Cli {
     #[command(subcommand)]
     cmd: Option<Cmd>,

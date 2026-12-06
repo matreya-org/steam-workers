@@ -1,4 +1,4 @@
-package org.steamworkers.diag
+package org.cosmocoder.app
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -145,7 +145,7 @@ class EngineService : Service() {
             password = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
             ocPort = webPort()
             log("запуск OpenCode на порту $ocPort")
-            val opb = ProcessBuilder("$native/${Engine.BUN}", File(Engine.ocDir(this), "steamworkers-entry.js").path)
+            val opb = ProcessBuilder("$native/${Engine.BUN}", File(Engine.ocDir(this), "cosmocoder-entry.js").path)
             opb.directory(Engine.workspace(this))
             val env = opb.environment()
             env["HOME"] = Engine.ocHome(this).path
@@ -161,8 +161,8 @@ class EngineService : Service() {
             env["OPENCODE_CONFIG_CONTENT"] = Engine.openCodeConfig(rport, rtoken, Engine.allowlistDir(this).path)
             env["SW_PORT"] = ocPort.toString()
             // чтобы команда sw в оболочке нейросети нашла подключения GitHub и GitLab
-            env["STEAMWORKERS_HOME"] = Engine.swHome(this).path
-            env["STEAMWORKERS_KEYSTORE"] = "file"
+            env["COSMOCODER_HOME"] = Engine.swHome(this).path
+            env["COSMOCODER_KEYSTORE"] = "file"
             opb.redirectErrorStream(true)
             opb.redirectOutput(File(filesDir, "opencode.log"))
             val op = launch(gen, opb) { oc = it } ?: return
@@ -257,7 +257,7 @@ class EngineService : Service() {
 
     companion object {
         const val CHANNEL = "engine"
-        const val ACTION_STOP = "org.steamworkers.diag.ENGINE_STOP"
+        const val ACTION_STOP = "org.cosmocoder.app.ENGINE_STOP"
         private const val PROBLEM_OTHER = "Не получилось включить OpenCode. Нажмите «Открыть OpenCode» ещё раз; если не поможет, нажмите «Отправить журнал ошибок»."
         private val lock = Any()
         @Volatile private var generation = 0

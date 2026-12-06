@@ -1,4 +1,4 @@
-//! Клиент OpenRouter: информация о ключе, список моделей. Базовый адрес можно подменить (`STEAMWORKERS_UPSTREAM`) для тестов.
+//! Клиент OpenRouter: информация о ключе, список моделей. Базовый адрес можно подменить (`COSMOCODER_UPSTREAM`) для тестов.
 use crate::errors::network;
 use serde_json::Value;
 use std::time::Duration;
@@ -6,7 +6,7 @@ use std::time::Duration;
 pub const DEFAULT_BASE: &str = "https://openrouter.ai/api/v1";
 
 pub fn upstream_base() -> String {
-    local_override("STEAMWORKERS_UPSTREAM").unwrap_or_else(|| DEFAULT_BASE.to_string())
+    local_override("COSMOCODER_UPSTREAM").unwrap_or_else(|| DEFAULT_BASE.to_string())
 }
 
 /// Подмена адреса сервиса нужна только проверкам, поэтому принимается лишь этот компьютер:
@@ -20,7 +20,7 @@ pub fn is_loopback_url(value: &str) -> bool {
 }
 
 pub fn client() -> reqwest::Client {
-    let b = reqwest::Client::builder().connect_timeout(Duration::from_secs(15)).user_agent("steam-workers");
+    let b = reqwest::Client::builder().connect_timeout(Duration::from_secs(15)).user_agent("cosmo-coder");
     #[cfg(target_os = "android")]
     let b = b.tls_backend_preconfigured(android_tls());
     b.build().expect("http client")

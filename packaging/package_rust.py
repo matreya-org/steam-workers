@@ -29,10 +29,10 @@ README = """Cosmo Coder %s
 Откройте окно программы двойным щелчком:
 %s
 
-Рядом лежит консольная программа steam-workers%s: через неё работают git, публикация проектов и командная строка.
+Рядом лежит консольная программа cosmo-coder%s: через неё работают git, публикация проектов и командная строка.
 Не удаляйте её и не разносите файлы по разным папкам. Не запускайте из папки «Загрузки»: путь попадает в настройки.
 Предварительная версия без подписи: при первом запуске система покажет предупреждение.
-Лицензия: MIT (файл LICENSE). Проект: https://github.com/matreya-org/steam-workers
+Лицензия: MIT (файл LICENSE). Проект: https://github.com/matreya-org/cosmo-coder
 """
 
 INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
@@ -40,7 +40,7 @@ INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleName</key><string>Cosmo Coder</string>
 <key>CFBundleDisplayName</key><string>Cosmo Coder</string>
-<key>CFBundleIdentifier</key><string>org.steam-workers.app</string>
+<key>CFBundleIdentifier</key><string>org.cosmo-coder.app</string>
 <key>CFBundleExecutable</key><string>Cosmo Coder</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>%s</string>
@@ -54,7 +54,7 @@ DESKTOP = """[Desktop Entry]
 Type=Application
 Name=Cosmo Coder
 Comment=Free AI models with automatic switching
-Exec=steam-workers-gui
+Exec=cosmo-coder-gui
 Terminal=false
 Categories=Development;
 """
@@ -81,7 +81,7 @@ def main():
         app = STAGE / "Cosmo Coder.app"
         macos = app / "Contents" / "MacOS"
         macos.mkdir(parents=True)
-        for name, out in (("steam-workers-gui", "Cosmo Coder"), ("steam-workers", "steam-workers")):
+        for name, out in (("cosmo-coder-gui", "Cosmo Coder"), ("cosmo-coder", "cosmo-coder")):
             run("lipo", "-create", "-output", macos / out,
                 RUST / "target" / "aarch64-apple-darwin" / "release" / name, RUST / "target" / "x86_64-apple-darwin" / "release" / name)
         (app / "Contents" / "Info.plist").write_text(INFO_PLIST % (VERSION, VERSION), encoding="utf8")
@@ -90,15 +90,15 @@ def main():
         run("codesign", "--force", "--deep", "--sign", "-", app)       # подпись «на месте»: без неё Apple Silicon не запустит программу; это не Developer ID
         out = REL / (base + ".zip")
         run("ditto", "-c", "-k", "--keepParent", app, out)
-        exe, gui = macos / "steam-workers", macos / "Cosmo Coder"
+        exe, gui = macos / "cosmo-coder", macos / "Cosmo Coder"
     else:
         cargo()
         folder = STAGE / "cosmo-coder"
         folder.mkdir()
         rel = RUST / "target" / "release"
-        gui_name = "Cosmo Coder" + EXE if OS == "windows" else "steam-workers-gui"
-        shutil.copy(rel / ("steam-workers-gui" + EXE), folder / gui_name)
-        shutil.copy(rel / ("steam-workers" + EXE), folder / ("steam-workers" + EXE))
+        gui_name = "Cosmo Coder" + EXE if OS == "windows" else "cosmo-coder-gui"
+        shutil.copy(rel / ("cosmo-coder-gui" + EXE), folder / gui_name)
+        shutil.copy(rel / ("cosmo-coder" + EXE), folder / ("cosmo-coder" + EXE))
         shutil.copy(ROOT / "LICENSE", folder / "LICENSE")
         (folder / "README.txt").write_text(README % (VERSION, gui_name, EXE), encoding="utf8")
         if OS == "linux":
@@ -108,7 +108,7 @@ def main():
                 t.add(folder, arcname="cosmo-coder")
         else:
             out = pathlib.Path(shutil.make_archive(str(REL / base), "zip", str(STAGE), "cosmo-coder"))
-        exe, gui = folder / ("steam-workers" + EXE), folder / gui_name
+        exe, gui = folder / ("cosmo-coder" + EXE), folder / gui_name
     (REL / "EXE_PATH.txt").write_text(str(exe), encoding="utf8")
     (REL / "GUI_EXE_PATH.txt").write_text(str(gui), encoding="utf8")
     print("собрано:", out, flush=True)

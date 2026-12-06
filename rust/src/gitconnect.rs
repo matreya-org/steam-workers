@@ -44,20 +44,20 @@ impl Host {
     }
     pub fn client_id(self) -> String {
         match self {
-            Host::GitHub => env_or("STEAMWORKERS_GITHUB_CLIENT_ID", GITHUB_CLIENT_ID),
-            Host::GitLab => env_or("STEAMWORKERS_GITLAB_CLIENT_ID", GITLAB_CLIENT_ID),
+            Host::GitHub => env_or("COSMOCODER_GITHUB_CLIENT_ID", GITHUB_CLIENT_ID),
+            Host::GitLab => env_or("COSMOCODER_GITLAB_CLIENT_ID", GITLAB_CLIENT_ID),
         }
     }
     /// Адрес сайта (вход и git по HTTPS).
     pub fn web(self) -> String {
         match self {
-            Host::GitHub => crate::openrouter::local_override("STEAMWORKERS_GITHUB_WEB").unwrap_or_else(|| "https://github.com".into()),
-            Host::GitLab => crate::openrouter::local_override("STEAMWORKERS_GITLAB").unwrap_or_else(|| "https://gitlab.com".into()),
+            Host::GitHub => crate::openrouter::local_override("COSMOCODER_GITHUB_WEB").unwrap_or_else(|| "https://github.com".into()),
+            Host::GitLab => crate::openrouter::local_override("COSMOCODER_GITLAB").unwrap_or_else(|| "https://gitlab.com".into()),
         }
     }
     pub fn api(self) -> String {
         match self {
-            Host::GitHub => crate::openrouter::local_override("STEAMWORKERS_GITHUB_API").unwrap_or_else(|| "https://api.github.com".into()),
+            Host::GitHub => crate::openrouter::local_override("COSMOCODER_GITHUB_API").unwrap_or_else(|| "https://api.github.com".into()),
             Host::GitLab => format!("{}/api/v4", self.web()),
         }
     }
@@ -232,7 +232,7 @@ pub async fn connect(host: Host, show: impl FnOnce(&str, &str) + Send) -> anyhow
 
 /// Действующий токен; просроченный обновляется.
 pub async fn access_token(host: Host) -> anyhow::Result<String> {
-    let not_connected = || SwError::Refused(format!("{} не подключён. Подключите: кнопка «Подключить {}» или steam-workers connect {}", host.title(), host.title(), host.id()));
+    let not_connected = || SwError::Refused(format!("{} не подключён. Подключите: кнопка «Подключить {}» или cosmo-coder connect {}", host.title(), host.title(), host.id()));
     let fresh = |e: &Value| e["expires_at"].as_f64().map(|t| t > now_secs() + 60.0).unwrap_or(true);
     let e = load()[host.id()].clone();
     let access = e["access"].as_str().ok_or_else(not_connected)?.to_string();

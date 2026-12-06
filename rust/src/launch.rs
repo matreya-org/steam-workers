@@ -34,7 +34,7 @@ pub fn has_spend_cap(info: &openrouter::KeyInfo) -> bool {
 pub async fn check_ready() -> anyhow::Result<(String, openrouter::KeyInfo)> {
     let key = match keystore::get_key() {
         Some(k) => k,
-        None => return refused("Ключ OpenRouter не найден. Сохраните его: steam-workers key-set"),
+        None => return refused("Ключ OpenRouter не найден. Сохраните его: cosmo-coder key-set"),
     };
     if Store::new(paths::state_file()).load().halt {
         return Err(SwError::Halted("Предохранитель сработал: раньше зафиксирован расход ключа. Разбор в state.json.".into()).into());
@@ -43,7 +43,7 @@ pub async fn check_ready() -> anyhow::Result<(String, openrouter::KeyInfo)> {
     let info = openrouter::key_info(&c, &openrouter::upstream_base(), &key).await?;
     if !has_spend_cap(&info) {
         return refused(format!(
-            "У ключа нет лимита трат не выше ${}, а агент мог бы его прочитать. Войдите через OpenRouter ещё раз или сохраните ключ с Credit limit 0.5: steam-workers key-set",
+            "У ключа нет лимита трат не выше ${}, а агент мог бы его прочитать. Войдите через OpenRouter ещё раз или сохраните ключ с Credit limit 0.5: cosmo-coder key-set",
             MAX_AGENT_KEY_LIMIT
         ));
     }
@@ -87,7 +87,7 @@ pub fn note_usage(store: &Store, info: &openrouter::KeyInfo) -> anyhow::Result<(
 /// Следит за расходом, пока работает роутер. Возвращается только с остановкой; сбои сети пережидает.
 /// `start` держится в памяти: правка state.json (агент до него дотягивается) эту проверку не отключает.
 pub async fn watch_usage(store: &Store, key: &str, start: f64) -> anyhow::Error {
-    let secs = std::env::var("STEAMWORKERS_GUARD_SECS").ok().and_then(|v| v.parse().ok()).filter(|s| *s > 0).unwrap_or(120);
+    let secs = std::env::var("COSMOCODER_GUARD_SECS").ok().and_then(|v| v.parse().ok()).filter(|s| *s > 0).unwrap_or(120);
     let client = openrouter::client();
     loop {
         tokio::time::sleep(Duration::from_secs(secs)).await;
@@ -192,11 +192,11 @@ pub fn opencode_config(port: u16, token: &str, exe: &Path) -> Value {
     let hidden: serde_json::Map<String, Value> = OPENCODE_TRAINING_MODELS.iter().map(|m| (m.to_string(), json!({"disabled": true}))).collect();
     json!({
         "$schema": "https://opencode.ai/config.json",
-        "model": format!("steamworkers/{}", VIRTUAL_MODEL),
-        "small_model": format!("steamworkers/{}", VIRTUAL_MODEL),
-        "enabled_providers": ["steamworkers", "opencode"],
+        "model": format!("cosmocoder/{}", VIRTUAL_MODEL),
+        "small_model": format!("cosmocoder/{}", VIRTUAL_MODEL),
+        "enabled_providers": ["cosmocoder", "opencode"],
         "providers": {
-            "steamworkers": {
+            "cosmocoder": {
                 "name": "Cosmo Coder", "package": "@ai-sdk/openai-compatible",
                 "settings": {"baseURL": format!("http://127.0.0.1:{}/v1", port), "apiKey": token},
                 "models": {VIRTUAL_MODEL: {"name": "Free (auto)"}}
@@ -293,7 +293,7 @@ fn opencode_env() -> Vec<(String, String)> {
 /// Пустое значение отменяет системные помощники паролей (у чужой домашней папки они только мешают).
 pub fn git_env(exe: &Path, data_dir: &Path, sites: &[String]) -> Vec<(String, String)> {
     let exe = exe.display().to_string().replace('\\', "/");
-    let mut v = vec![("STEAMWORKERS_HOME".to_string(), data_dir.display().to_string())];
+    let mut v = vec![("COSMOCODER_HOME".to_string(), data_dir.display().to_string())];
     let mut n = 0;
     for site in sites {
         for value in [String::new(), format!("!\"{}\" git-credential", exe)] {
@@ -463,12 +463,12 @@ async fn guarded_wait(mut child: std::process::Child, store: &Store, key: &str, 
 
 /// Консольная программа рядом: пароль git и publish должна давать она, у оконной (двойной щелчок) вывода нет.
 fn console_exe() -> PathBuf {
-    let me = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("steam-workers"));
-    if me.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("steam-workers")) {
+    let me = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("cosmo-coder"));
+    if me.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("cosmo-coder")) {
         return me;
     }
     let ext = me.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    let sibling = me.with_file_name(format!("steam-workers{ext}"));
+    let sibling = me.with_file_name(format!("cosmo-coder{ext}"));
     if sibling.is_file() { sibling } else { me }
 }
 
@@ -585,10 +585,10 @@ mod tests {
 
     #[test]
     fn opencode_config_keeps_paid_and_training_models_closed() {
-        let c = opencode_config(1234, "t", Path::new("/opt/cc/steam-workers"));
-        assert_eq!(c["model"], "steamworkers/free-auto");
-        assert_eq!(c["small_model"], "steamworkers/free-auto");
-        assert_eq!(c["enabled_providers"], json!(["steamworkers", "opencode"]));
+        let c = opencode_config(1234, "t", Path::new("/opt/cc/cosmo-coder"));
+        assert_eq!(c["model"], "cosmocoder/free-auto");
+        assert_eq!(c["small_model"], "cosmocoder/free-auto");
+        assert_eq!(c["enabled_providers"], json!(["cosmocoder", "opencode"]));
         // своего ключа и платных настроек у провайдера opencode нет
         assert!(c["providers"]["opencode"].get("settings").is_none());
         let hidden = c["providers"]["opencode"]["models"].as_object().unwrap();
@@ -601,19 +601,19 @@ mod tests {
 
     #[test]
     fn boom_command_has_no_shell_insertion() {
-        let exe = Path::new("/opt/cc/steam-workers");
+        let exe = Path::new("/opt/cc/cosmo-coder");
         let c = opencode_config(1234, "t", exe);
         let boom = &c["commands"]["boom"];
         let t = boom["template"].as_str().unwrap();
         let d = boom["description"].as_str().unwrap();
         assert!(t.contains("$ARGUMENTS"));
-        assert!(t.contains("\"/opt/cc/steam-workers\""));
+        assert!(t.contains("\"/opt/cc/cosmo-coder\""));
         assert!(!t.contains("!`") && !d.contains("!`"));
     }
 
     #[test]
     fn boom_template_only_requests() {
-        let c = opencode_config(1234, "t", Path::new("/opt/cc/steam-workers"));
+        let c = opencode_config(1234, "t", Path::new("/opt/cc/cosmo-coder"));
         let t = c["commands"]["boom"]["template"].as_str().unwrap();
         assert!(t.contains("facts request --file"));
         assert!(t.contains("facts result"));

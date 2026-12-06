@@ -1,4 +1,4 @@
-package org.steamworkers.diag
+package org.cosmocoder.app
 
 import android.content.Context
 import org.json.JSONArray
@@ -20,8 +20,8 @@ object Engine {
     fun workspace(c: Context) = File(c.filesDir, "workspace").apply { mkdirs() }
 
     fun routerEnv(c: Context): Map<String, String> = mapOf(
-        "STEAMWORKERS_HOME" to swHome(c).path,
-        "STEAMWORKERS_KEYSTORE" to "file",
+        "COSMOCODER_HOME" to swHome(c).path,
+        "COSMOCODER_KEYSTORE" to "file",
         "HOME" to ocHome(c).path,
         "TMPDIR" to c.cacheDir.path,
     )
@@ -109,10 +109,10 @@ Keep answers short and use the language of the user.
      */
     fun openCodeConfig(port: Int, token: String, allowlist: String): String = JSONObject()
         .put("\$schema", "https://opencode.ai/config.json")
-        .put("model", "steamworkers/free-auto")
-        .put("small_model", "steamworkers/free-auto")
-        .put("enabled_providers", JSONArray().put("steamworkers").put("opencode"))
-        .put("providers", JSONObject().put("steamworkers", JSONObject()
+        .put("model", "cosmocoder/free-auto")
+        .put("small_model", "cosmocoder/free-auto")
+        .put("enabled_providers", JSONArray().put("cosmocoder").put("opencode"))
+        .put("providers", JSONObject().put("cosmocoder", JSONObject()
             .put("name", "Cosmo Coder")
             .put("package", "@ai-sdk/openai-compatible")
             .put("settings", JSONObject().put("baseURL", "http://127.0.0.1:$port/v1").put("apiKey", token))

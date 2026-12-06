@@ -1,4 +1,4 @@
-package org.steamworkers.diag
+package org.cosmocoder.app
 
 import android.content.Context
 import android.webkit.WebResourceRequest

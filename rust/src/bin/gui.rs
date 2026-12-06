@@ -3,7 +3,7 @@
 
 #[cfg(not(target_os = "android"))]
 fn main() {
-    steam_workers::gui_main();
+    cosmo_coder::gui_main();
 }
 
 // На Android окно рисует Kotlin-оболочка: этот файл пустой, чтобы пакет собирался.

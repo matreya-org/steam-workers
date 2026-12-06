@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::process::Command;
 
-const BIN: &str = env!("CARGO_BIN_EXE_steam-workers");
+const BIN: &str = env!("CARGO_BIN_EXE_cosmo-coder");
 
 fn run(home: &Path, args: &[&str]) -> std::process::Output {
     Command::new(BIN)

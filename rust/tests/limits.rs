@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_steam-workers");
+const BIN: &str = env!("CARGO_BIN_EXE_cosmo-coder");
 
 fn new_key() -> String {
     format!("sk-or-v1-{}", "n".repeat(64))
@@ -38,8 +38,8 @@ async fn fake_upstream_with(limit: Option<f64>, chat_status: StatusCode) -> u16 
 
 fn cmd(home: &Path, port: u16) -> Command {
     let mut c = Command::new(BIN);
-    c.env("STEAMWORKERS_HOME", home).env("STEAMWORKERS_KEYSTORE", "file").env("STEAMWORKERS_UPSTREAM", format!("http://127.0.0.1:{}", port))
-        .env("STEAMWORKERS_PAUSE_MS", "0").env("STEAMWORKERS_ANTIGRAVITY_CFG", home.join("none.json"));
+    c.env("COSMOCODER_HOME", home).env("COSMOCODER_KEYSTORE", "file").env("COSMOCODER_UPSTREAM", format!("http://127.0.0.1:{}", port))
+        .env("COSMOCODER_PAUSE_MS", "0");
     c
 }
 
@@ -180,7 +180,7 @@ async fn router_mode_stops_when_key_usage_grows() {
     std::fs::write(home.path().join("key"), new_key()).unwrap();
     let h = home.path().to_path_buf();
     tokio::task::spawn_blocking(move || {
-        let mut child = cmd(&h, port).arg("router").env("STEAMWORKERS_GUARD_SECS", "1").stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut child = cmd(&h, port).arg("router").env("COSMOCODER_GUARD_SECS", "1").stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
         let mut out = BufReader::new(child.stdout.take().unwrap());
         let mut first = String::new();
         out.read_line(&mut first).unwrap();
@@ -335,7 +335,7 @@ async fn saved_key_and_data_folder_are_private() {
 /// Команда `launch claude` без настоящих программ пользователя: своя домашняя папка и свой PATH.
 fn launch_claude(home: &Path, port: u16, bin_dir: &Path) -> Child {
     cmd(home, port).args(["launch", "claude"]).env("HOME", bin_dir).env("PATH", format!("{}:/bin:/usr/bin", bin_dir.display()))
-        .env("STEAMWORKERS_GUARD_SECS", "1").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
+        .env("COSMOCODER_GUARD_SECS", "1").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
 }
 
 #[cfg(unix)]

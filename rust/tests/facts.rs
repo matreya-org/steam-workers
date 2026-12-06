@@ -12,17 +12,17 @@ use axum::routing::{get, post};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
-use steam_workers::chain::MEASURED_MODEL;
-use steam_workers::facts::FactsError;
-use steam_workers::facts::env::{Env, SearchService};
-use steam_workers::facts::flow::{self, Line};
-use steam_workers::facts::intake::{self, Query};
-use steam_workers::facts::prompt::{Label, Why};
-use steam_workers::facts::report::{self, DISCLAIMER, Fact, Report, Source};
-use steam_workers::facts::request::{self, Request, State as RState};
-use steam_workers::facts::run;
-use steam_workers::router::{self, CallFail, Inner, RouterConfig};
-use steam_workers::state::Store;
+use cosmo_coder::chain::MEASURED_MODEL;
+use cosmo_coder::facts::FactsError;
+use cosmo_coder::facts::env::{Env, SearchService};
+use cosmo_coder::facts::flow::{self, Line};
+use cosmo_coder::facts::intake::{self, Query};
+use cosmo_coder::facts::prompt::{Label, Why};
+use cosmo_coder::facts::report::{self, DISCLAIMER, Fact, Report, Source};
+use cosmo_coder::facts::request::{self, Request, State as RState};
+use cosmo_coder::facts::run;
+use cosmo_coder::router::{self, CallFail, Inner, RouterConfig};
+use cosmo_coder::state::Store;
 
 const STORED: &str = "stored-secret-token-1";
 const OR_KEY: &str = "sk-or-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -310,8 +310,8 @@ async fn search_off_sends_nothing() {
     let w = world_with(capped(), agree(), pages_ok(), false).await;
     let (r, said) = w.check(&[q(CLAIM)]).await;
     let err = r.unwrap_err();
-    assert_eq!(err, FactsError::SearchOff(steam_workers::facts::search::NO_KEYLESS.to_string()));
-    assert_eq!(err.to_string(), steam_workers::facts::search::NO_KEYLESS);
+    assert_eq!(err, FactsError::SearchOff(cosmo_coder::facts::search::NO_KEYLESS.to_string()));
+    assert_eq!(err.to_string(), cosmo_coder::facts::search::NO_KEYLESS);
     assert!(said.is_empty());
     w.silent();
 }
@@ -321,7 +321,7 @@ async fn search_off_sends_nothing() {
 async fn extract_without_search_sends_nothing() {
     let w = world_with(capped(), Box::new(|_, _| extractor_reply()), pages_ok(), false).await;
     let err = w.extract(&w.consent()).await.unwrap_err();
-    assert_eq!(err, FactsError::SearchOff(steam_workers::facts::search::NO_KEYLESS.to_string()));
+    assert_eq!(err, FactsError::SearchOff(cosmo_coder::facts::search::NO_KEYLESS.to_string()));
     w.silent();
 }
 
@@ -666,7 +666,7 @@ async fn report_id_cannot_escape_folder() {
 
 // ----- заявки из чата -----
 
-const BIN: &str = env!("CARGO_BIN_EXE_steam-workers");
+const BIN: &str = env!("CARGO_BIN_EXE_cosmo-coder");
 
 struct Desk {
     _tmp: tempfile::TempDir,
@@ -728,13 +728,12 @@ impl Desk {
     fn cli(&self, ports: [u16; 3], args: &[&str]) -> std::process::Output {
         let [or, par, exa] = ports;
         std::process::Command::new(BIN)
-            .env("STEAMWORKERS_HOME", &self.env.data_dir)
-            .env("STEAMWORKERS_KEYSTORE", "file")
-            .env("STEAMWORKERS_WORKSPACE", &self.env.workspace)
-            .env("STEAMWORKERS_UPSTREAM", format!("http://127.0.0.1:{or}"))
-            .env("STEAMWORKERS_SEARCH_PARALLEL", format!("http://127.0.0.1:{par}/mcp"))
-            .env("STEAMWORKERS_SEARCH_EXA", format!("http://127.0.0.1:{exa}/mcp"))
-            .env("STEAMWORKERS_ANTIGRAVITY_CFG", self.env.data_dir.join("none.json"))
+            .env("COSMOCODER_HOME", &self.env.data_dir)
+            .env("COSMOCODER_KEYSTORE", "file")
+            .env("COSMOCODER_WORKSPACE", &self.env.workspace)
+            .env("COSMOCODER_UPSTREAM", format!("http://127.0.0.1:{or}"))
+            .env("COSMOCODER_SEARCH_PARALLEL", format!("http://127.0.0.1:{par}/mcp"))
+            .env("COSMOCODER_SEARCH_EXA", format!("http://127.0.0.1:{exa}/mcp"))
             .args(args)
             .output()
             .unwrap()
@@ -872,7 +871,7 @@ fn waiting_request_expires_running_does_not() {
     let d = desk();
     let f = d.file("proj/notes.md", 50);
     let [old, run, fresh, declined, done] = std::array::from_fn(|_| request::create(&d.env, &f).unwrap().id);
-    let stale = |v: &mut Value| v["created"] = json!(steam_workers::state::now_secs() - 1801.0);
+    let stale = |v: &mut Value| v["created"] = json!(cosmo_coder::state::now_secs() - 1801.0);
     d.rewrite(&old, stale);
     d.rewrite(&run, stale);
     request::set_state(&d.env, &run, RState::Running, Some("app-1"), None).unwrap();
@@ -883,7 +882,7 @@ fn waiting_request_expires_running_does_not() {
     let running = request::pending(&d.env).into_iter().find(|r| r.id == run).unwrap();
     assert_eq!((running.state, running.owner.as_deref()), (RState::Running, Some("app-1")));
 
-    d.rewrite(&old, |v| v["created"] = json!(steam_workers::state::now_secs() - 1700.0));
+    d.rewrite(&old, |v| v["created"] = json!(cosmo_coder::state::now_secs() - 1700.0));
     assert_eq!(d.pending_ids(), sorted(vec![old.clone(), run.clone(), fresh.clone()]));
 
     // без владельца заявка выглядела бы подделкой — такое состояние не пишется
@@ -942,7 +941,7 @@ fn waiting_requests_are_capped_at_ten() {
     let err = request::create(&d.env, &f).unwrap_err().to_string();
     assert_eq!(err, "Заявок ждёт уже 10. Разберите их в окне Cosmo Coder");
     // устаревшая ждущая в счёт не идёт
-    d.rewrite(&first, |v| v["created"] = json!(steam_workers::state::now_secs() - request::WAIT_TTL_SECS - 1.0));
+    d.rewrite(&first, |v| v["created"] = json!(cosmo_coder::state::now_secs() - request::WAIT_TTL_SECS - 1.0));
     assert!(request::create(&d.env, &f).is_ok());
 }
 
@@ -1310,7 +1309,7 @@ fn take_request_refusals_are_plain() {
     let f = d.file("proj/notes.md", 50);
     assert_eq!(flow::take_request(&d.env, "0123456789abcdef", "app-1").unwrap_err(), "Заявки нет");
     let old = request::create(&d.env, &f).unwrap().id;
-    d.rewrite(&old, |v| v["created"] = json!(steam_workers::state::now_secs() - 1801.0));
+    d.rewrite(&old, |v| v["created"] = json!(cosmo_coder::state::now_secs() - 1801.0));
     assert_eq!(flow::take_request(&d.env, &old, "app-1").unwrap_err(), "Заявка устарела: прошло больше 30 минут");
     let gone = request::create(&d.env, &f).unwrap().id;
     let back = request::create(&d.env, &f).unwrap().id;

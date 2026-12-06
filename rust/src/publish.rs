@@ -233,7 +233,7 @@ fn remember(dir: &str, target: &str) -> anyhow::Result<()> {
 pub async fn publish(dir: &Path, opt: Options) -> anyhow::Result<Done> {
     let host = match opt.to.or_else(|| Host::ALL.into_iter().find(|h| gitconnect::login(*h).is_some())) {
         Some(h) => h,
-        None => return refused("Подключите GitHub или GitLab: кнопка «Подключить» в программе или steam-workers connect github"),
+        None => return refused("Подключите GitHub или GitLab: кнопка «Подключить» в программе или cosmo-coder connect github"),
     };
     let dir = dir.canonicalize().map_err(|_| crate::errors::SwError::Refused(format!("Папка не найдена: {}", dir.display())))?;
     if !dir.is_dir() {

@@ -33,12 +33,12 @@ jobs:
       - name: Bundle the server with our entry point and the web UI
         run: |
           set -eu
-          cp android/opencode/server-entry.ts oc/packages/cli/src/steamworkers-entry.ts
-          cp android/opencode/bundle.ts oc/packages/cli/script/steamworkers-bundle.ts
+          cp android/opencode/server-entry.ts oc/packages/cli/src/cosmocoder-entry.ts
+          cp android/opencode/bundle.ts oc/packages/cli/script/cosmocoder-bundle.ts
           # наши цвета: ещё один файл рядом с темами OpenCode (его код не меняется), веб-интерфейс подхватывает его сам
           cp rust/assets/cosmo-coder-theme.json oc/packages/ui/src/theme/themes/cosmo-coder.json
           cd oc/packages/cli
-          SW_OUT="$GITHUB_WORKSPACE/ocout" bun run script/steamworkers-bundle.ts 2>&1 | tail -5
+          SW_OUT="$GITHUB_WORKSPACE/ocout" bun run script/cosmocoder-bundle.ts 2>&1 | tail -5
           ls -la "$GITHUB_WORKSPACE/ocout"
           grep -rqF "Cosmo Coder" "$GITHUB_WORKSPACE/oc/packages/app/dist" || { echo "theme is missing from the web UI"; exit 1; }
       - name: Smoke test the bundle on Linux x64
@@ -48,8 +48,8 @@ jobs:
           export OPENCODE_PASSWORD=probe-pass OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_FILEWATCHER_DISABLE=1 OPENCODE_DISABLE_FFF=1 SW_PORT=4098
           # настройки того же вида, что собирает Engine.kt: роутер, бесплатные модели OpenCode и фильтр-плагин
           mkdir -p $RUNNER_TEMP/allow; cp rust/assets/free-allowlist.js $RUNNER_TEMP/allow/index.js
-          export OPENCODE_CONFIG_CONTENT='{"model":"steamworkers/free-auto","small_model":"steamworkers/free-auto","enabled_providers":["steamworkers","opencode"],"providers":{"steamworkers":{"name":"Cosmo Coder","package":"@ai-sdk/openai-compatible","settings":{"baseURL":"http://127.0.0.1:9/v1","apiKey":"x"},"models":{"free-auto":{"name":"Free (auto)"}}}},"policies":[{"action":"integration.connect","resource":"*","effect":"deny"},{"action":"integration.use","resource":"opencode#*","effect":"deny"}],"plugins":["'"$RUNNER_TEMP"'/allow"]}'
-          (timeout 90 bun ocout/steamworkers-entry.js > $RUNNER_TEMP/b.log 2>&1 &)
+          export OPENCODE_CONFIG_CONTENT='{"model":"cosmocoder/free-auto","small_model":"cosmocoder/free-auto","enabled_providers":["cosmocoder","opencode"],"providers":{"cosmocoder":{"name":"Cosmo Coder","package":"@ai-sdk/openai-compatible","settings":{"baseURL":"http://127.0.0.1:9/v1","apiKey":"x"},"models":{"free-auto":{"name":"Free (auto)"}}}},"policies":[{"action":"integration.connect","resource":"*","effect":"deny"},{"action":"integration.use","resource":"opencode#*","effect":"deny"}],"plugins":["'"$RUNNER_TEMP"'/allow"]}'
+          (timeout 90 bun ocout/cosmocoder-entry.js > $RUNNER_TEMP/b.log 2>&1 &)
           sleep 15
           for p in / /openapi.json; do printf "%s -> " "$p"; curl -s -o /dev/null -w "%{http_code} %{size_download}\n" --max-time 8 -u opencode:probe-pass "http://127.0.0.1:4098$p"; done
           curl -s -o /dev/null -w "%{http_code}" --max-time 8 http://127.0.0.1:4098/ | grep -q 200
@@ -64,8 +64,8 @@ jobs:
           found = {(m["providerID"], m["id"]) for m in json.load(sys.stdin)["data"]}
           print("models:", sorted(found))
           opencode = {i for p, i in found if p == "opencode"}
-          other = {p for p, _ in found} - {"opencode", "steamworkers"}
-          ok = ("steamworkers", "free-auto") in found and opencode and opencode <= allow and not other
+          other = {p for p, _ in found} - {"opencode", "cosmocoder"}
+          ok = ("cosmocoder", "free-auto") in found and opencode and opencode <= allow and not other
           sys.exit(0 if ok else 1)
           PY
           ok=
@@ -123,9 +123,9 @@ jobs:
           RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          cargo ndk -t arm64-v8a build --release --locked --bin steam-workers
+          cargo ndk -t arm64-v8a build --release --locked --bin cosmo-coder
           mkdir -p ../android/app/src/main/jniLibs/arm64-v8a
-          cp target/aarch64-linux-android/release/steam-workers ../android/app/src/main/jniLibs/arm64-v8a/libswrouter.so
+          cp target/aarch64-linux-android/release/cosmo-coder ../android/app/src/main/jniLibs/arm64-v8a/libswrouter.so
           readelf -h ../android/app/src/main/jniLibs/arm64-v8a/libswrouter.so | grep -E "Type|Machine"
           ls -la ../android/app/src/main/jniLibs/arm64-v8a/
       - name: Fetch the official Bun for Android (oven-sh release, checksum verified)
@@ -202,13 +202,13 @@ jobs:
           GOT=$("$BT/apksigner" verify --verbose --print-certs "$APK" | grep -m1 'certificate SHA-256 digest' | awk '{print $NF}')
           echo "certificate sha256: $GOT"
           test "$GOT" = "$EXPECTED_CERT_SHA256"
-          "$BT/aapt2" dump badging "$APK" | grep -q "^package: name='org.steamworkers.app'"
+          "$BT/aapt2" dump badging "$APK" | grep -q "^package: name='org.cosmocoder.app'"
       - name: Remove the keystore from the runner
         if: always()
         run: rm -f "$RUNNER_TEMP/sw.p12"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: steam-workers-android-apk
+          name: cosmo-coder-android-apk
           path: out/
           if-no-files-found: error
 
@@ -225,7 +225,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: steam-workers-android-apk
+          name: cosmo-coder-android-apk
           path: release
       - name: Checksums
         working-directory: release

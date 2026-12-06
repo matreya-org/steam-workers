@@ -47,7 +47,7 @@ jobs:
         run: ls -la release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: steam-workers-${{ matrix.os }}
+          name: cosmo-coder-${{ matrix.os }}
           path: |
             release/cosmo-coder-*
           if-no-files-found: error

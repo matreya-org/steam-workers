@@ -45,16 +45,16 @@ impl Env {
 
     /// Для команд помощника: ни системное хранилище, ни файл токенов не открываются.
     pub fn for_cli() -> Env {
-        let workspace = std::env::var("STEAMWORKERS_WORKSPACE").ok().filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(paths::sandbox_dir);
-        let pause = std::env::var("STEAMWORKERS_PAUSE_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()).map(Duration::from_millis);
+        let workspace = std::env::var("COSMOCODER_WORKSPACE").ok().filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(paths::sandbox_dir);
+        let pause = std::env::var("COSMOCODER_PAUSE_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()).map(Duration::from_millis);
         Env {
             data_dir: paths::data_dir(),
             workspace,
             secrets: Vec::new(),
             search_key: None,
             // подменить адрес службы можно только на 127.0.0.1 (подложная служба в тестах)
-            parallel_url: local_override("STEAMWORKERS_SEARCH_PARALLEL").unwrap_or_else(|| PARALLEL_URL.to_string()),
-            exa_url: local_override("STEAMWORKERS_SEARCH_EXA").unwrap_or_else(|| EXA_URL.to_string()),
+            parallel_url: local_override("COSMOCODER_SEARCH_PARALLEL").unwrap_or_else(|| PARALLEL_URL.to_string()),
+            exa_url: local_override("COSMOCODER_SEARCH_EXA").unwrap_or_else(|| EXA_URL.to_string()),
             search_pause: pause.unwrap_or(SEARCH_PAUSE),
             spend_pause: pause.unwrap_or(SPEND_PAUSE),
         }

@@ -1,7 +1,7 @@
 //! Старое имя переменной папки данных (из прежнего README) продолжает работать.
 use std::process::Command;
 
-const BIN: &str = env!("CARGO_BIN_EXE_steam-workers");
+const BIN: &str = env!("CARGO_BIN_EXE_cosmo-coder");
 
 #[test]
 fn old_home_variable_still_works() {

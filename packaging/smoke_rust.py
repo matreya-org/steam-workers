@@ -17,7 +17,7 @@ for _s in (sys.stdout, sys.stderr):
 exe = sys.argv[1]
 gui = sys.argv[2] if len(sys.argv) > 2 else None
 home = tempfile.mkdtemp(prefix="sw-smoke-")
-env = dict(os.environ, STEAMWORKERS_HOME=home, STEAMWORKERS_KEYSTORE="file")
+env = dict(os.environ, COSMOCODER_HOME=home, COSMOCODER_KEYSTORE="file")
 fails = []
 
 
@@ -33,7 +33,7 @@ def run(args, **kw):
 
 try:
     r = run(["--version"])
-    check(r.returncode == 0 and "steam-workers" in r.stdout, "--version", r.stdout + r.stderr)
+    check(r.returncode == 0 and "cosmo-coder" in r.stdout, "--version", r.stdout + r.stderr)
     r = run(["status"])
     check("Ключ: нет" in r.stdout, "status без ключа", r.stdout + r.stderr)
     if gui:

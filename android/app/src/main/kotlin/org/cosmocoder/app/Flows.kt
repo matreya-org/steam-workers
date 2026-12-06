@@ -1,4 +1,4 @@
-package org.steamworkers.diag
+package org.cosmocoder.app
 
 import android.content.ClipData
 import android.content.ClipboardManager

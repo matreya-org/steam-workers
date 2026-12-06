@@ -1,3 +1,3 @@
 fn main() {
-    steam_workers::cli_main();
+    cosmo_coder::cli_main();
 }
