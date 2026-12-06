@@ -1,6 +1,7 @@
 //! Всё, что программа знает о своём старом имени Steam Workers: перенос папки данных `~/.steam-workers`
 //! в `~/.cosmo-coder` и записей системного хранилища ключей со службы `steam-workers` на `cosmo-coder`.
 //! Остальной код пользуется только новыми именами (дизайн: research/cosmo-coder-review/RENAME-DESIGN.md).
+use fs2::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, Once};
 
@@ -102,7 +103,8 @@ pub fn rewrite_published(file: &Path, old: &Path, new: &Path) -> std::io::Result
 
 /// Системное хранилище ключей, сведённое к трём действиям (в тестах — память).
 pub trait SecretStore {
-    fn get(&self, service: &str, account: &str) -> Option<String>;
+    /// `Ok(None)` — записи нет; `Err` — хранилище не ответило (заперто, нет Secret Service): это не «пусто».
+    fn get(&self, service: &str, account: &str) -> Result<Option<String>, String>;
     fn set(&self, service: &str, account: &str, value: &str) -> bool;
     fn delete(&self, service: &str, account: &str) -> bool;
 }
@@ -118,9 +120,15 @@ pub enum KeyMove {
 /// если старая запись есть и отличается от новой, её записала старая версия позже (после отката) — она и побеждает.
 /// Старая удаляется только после того, как новая записана и прочитана обратно. Вторая часть — строка для журнала.
 pub fn migrate_entry(store: &impl SecretStore, account: &str) -> (KeyMove, Option<String>) {
-    let Some(old) = store.get(OLD_SERVICE, account) else { return (KeyMove::Nothing, None) };
-    if store.get(NEW_SERVICE, account).as_deref() != Some(old.as_str()) {
-        let saved = store.set(NEW_SERVICE, account, &old) && store.get(NEW_SERVICE, account).as_deref() == Some(old.as_str());
+    let unread = |e: String| (KeyMove::Nothing, Some(format!("{account}: хранилище не ответило ({e}), перенос при следующем запуске")));
+    let old = match store.get(OLD_SERVICE, account) {
+        Ok(Some(v)) => v,
+        Ok(None) => return (KeyMove::Nothing, None),
+        Err(e) => return unread(e),
+    };
+    let same = |v: Result<Option<String>, String>| v.ok().flatten().as_deref() == Some(old.as_str());
+    if !same(store.get(NEW_SERVICE, account)) {
+        let saved = store.set(NEW_SERVICE, account, &old) && same(store.get(NEW_SERVICE, account));
         if !saved {
             return (KeyMove::KeepOld, Some(format!("{account}: новая запись хранилища не сохранилась, ключ пока читается из старой")));
         }
@@ -156,8 +164,12 @@ pub struct SystemStore;
 
 #[cfg(not(target_os = "android"))]
 impl SecretStore for SystemStore {
-    fn get(&self, service: &str, account: &str) -> Option<String> {
-        keyring::Entry::new(service, account).ok()?.get_password().ok().filter(|p| !p.trim().is_empty())
+    fn get(&self, service: &str, account: &str) -> Result<Option<String>, String> {
+        match keyring::Entry::new(service, account).and_then(|e| e.get_password()) {
+            Ok(p) => Ok(Some(p).filter(|p| !p.trim().is_empty())),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
     }
     fn set(&self, service: &str, account: &str, value: &str) -> bool {
         keyring::Entry::new(service, account).and_then(|e| e.set_password(value)).is_ok()
@@ -199,10 +211,10 @@ fn run(mode: Mode) {
                 log.push(n);
                 clean = false;
             }
-            if result == KeyMove::KeepOld {
-                if let Ok(mut k) = KEEP_OLD.lock() {
-                    k.push(account.to_string());
-                }
+            if result == KeyMove::KeepOld
+                && let Ok(mut k) = KEEP_OLD.lock()
+            {
+                k.push(account.to_string());
             }
         }
         if clean && std::fs::create_dir_all(&dir).is_ok() {
@@ -225,7 +237,30 @@ fn choose_dir(mode: Mode, log: &mut Vec<String>) -> PathBuf {
     if mode == Mode::DirOnly {
         return if !new.exists() && old.exists() { old } else { new };
     }
-    match migrate_dir(&old, &new) {
+    let moved = match open_in_use(&old) {
+        // старой папки нет (или её уже перенёс соседний запуск) — блокировать нечего
+        Err(_) => migrate_dir(&old, &new),
+        Ok(lock) => {
+            if lock.try_lock_exclusive().is_err() {
+                return stay_on_old(&old, &new, log, "её занимает запущенная программа");
+            }
+            // Windows не переименует папку с открытым файлом внутри; на Unix блокировка держится до конца переименования
+            #[cfg(windows)]
+            drop(lock);
+            let r = migrate_dir(&old, &new);
+            #[cfg(not(windows))]
+            drop(lock);
+            r
+        }
+    };
+    if matches!(moved, DirMove::Moved | DirMove::BothExist) {
+        // отметка приехала вместе со старой папкой (откат и вход старой версией) — ключ надо сверить заново
+        let _ = std::fs::remove_file(new.join(KEYRING_DONE));
+    }
+    if moved == DirMove::Moved {
+        let _ = std::fs::remove_file(new.join(IN_USE));
+    }
+    match moved {
         DirMove::Moved => {
             // пути в истории записаны канонически (без ссылок), поэтому и сравниваются с канонической папкой
             let new_real = new.canonicalize().unwrap_or_else(|_| new.clone());
@@ -236,12 +271,31 @@ fn choose_dir(mode: Mode, log: &mut Vec<String>) -> PathBuf {
             log.push(format!("папка данных перенесена: {} → {}", old.display(), new.display()));
             new
         }
-        DirMove::Failed(e) => {
-            log.push(format!("папку данных перенести не удалось ({e}); в этот раз используется {}", old.display()));
-            old
-        }
+        DirMove::Failed(e) => stay_on_old(&old, &new, log, &e),
         DirMove::AlreadyNew | DirMove::BothExist | DirMove::NothingToMove => new,
     }
+}
+
+/// Файл-замок в старой папке: запуск, оставшийся на ней, держит его общей блокировкой до выхода,
+/// а перенос берёт исключительную и без ожидания — пока кто-то работает со старой папкой, она не переезжает.
+const IN_USE: &str = ".in-use";
+static HOLD: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+
+fn open_in_use(dir: &Path) -> std::io::Result<std::fs::File> {
+    // родительскую папку не создаёт: если старой папки уже нет, открыть не получится
+    std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(IN_USE))
+}
+
+/// Этот запуск работает со старой папкой и держит её от переезда. Если соседний запуск её уже перенёс — новая.
+fn stay_on_old(old: &Path, new: &Path, log: &mut Vec<String>, why: &str) -> PathBuf {
+    let Ok(lock) = open_in_use(old) else { return new.to_path_buf() };
+    // ждём, пока соседний перенос закончит переименование, и смотрим, осталась ли старая папка
+    if lock.lock_shared().is_err() || !old.is_dir() {
+        return new.to_path_buf();
+    }
+    let _ = HOLD.set(lock);
+    log.push(format!("папку данных перенести не удалось ({why}); в этот раз используется {}", old.display()));
+    old.to_path_buf()
 }
 
 fn write_log(dir: &Path, lines: &[String]) {
@@ -372,6 +426,7 @@ mod tests {
         fail_set: bool,
         garble_set: bool,
         fail_delete: bool,
+        fail_get: bool,
     }
 
     impl MemStore {
@@ -388,8 +443,11 @@ mod tests {
     }
 
     impl SecretStore for MemStore {
-        fn get(&self, service: &str, account: &str) -> Option<String> {
-            self.has(service, account)
+        fn get(&self, service: &str, account: &str) -> Result<Option<String>, String> {
+            if self.fail_get {
+                return Err("заперто".into());
+            }
+            Ok(self.has(service, account))
         }
         fn set(&self, service: &str, account: &str, value: &str) -> bool {
             if self.fail_set {
@@ -406,6 +464,15 @@ mod tests {
             self.items.borrow_mut().remove(&(service.to_string(), account.to_string()));
             true
         }
+    }
+
+    #[test]
+    fn keyring_unreadable_store_is_reported_not_treated_as_empty() {
+        // хранилище недоступно (нет Secret Service, заперто): это не «записи нет», отметку «перенесено» ставить нельзя
+        let m = MemStore { fail_get: true, ..MemStore::with(&[(OLD_SERVICE, "openrouter", "k1")]) };
+        let (_, note) = migrate_entry(&m, "openrouter");
+        assert!(note.is_some());
+        assert_eq!(m.has(OLD_SERVICE, "openrouter"), s("k1"), "старая запись цела");
     }
 
     #[test]

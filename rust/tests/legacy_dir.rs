@@ -87,3 +87,31 @@ fn simultaneous_first_launches_all_read_the_moved_folder() {
         assert!(home.join(".cosmo-coder/state.json").is_file());
     }
 }
+
+#[test]
+fn moved_folder_forgets_the_keyring_marker() {
+    // после отката папку переименовали обратно и вошли старой версией: ключ надо снова сверить
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().canonicalize().unwrap();
+    let old = old_install(&home);
+    std::fs::write(old.join(".keyring-migrated"), "1\n").unwrap();
+    assert!(run(&home, &["status"]).status.success());
+    assert!(home.join(".cosmo-coder/state.json").is_file());
+    assert!(!home.join(".cosmo-coder/.keyring-migrated").exists());
+}
+
+#[test]
+fn old_folder_in_use_by_a_running_launch_is_not_moved() {
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().canonicalize().unwrap();
+    let old = old_install(&home);
+    // запуск, оставшийся на старой папке, держит её общей блокировкой всё время работы
+    let held = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(old.join(".in-use")).unwrap();
+    held.lock_shared().unwrap();
+    let o = run(&home, &["status"]);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("СРАБОТАЛ"), "данные читаются из старой папки");
+    assert!(old.join("state.json").is_file() && !home.join(".cosmo-coder").exists(), "занятая папка не переносится");
+    drop(held);
+    assert!(String::from_utf8_lossy(&run(&home, &["status"]).stdout).contains("СРАБОТАЛ"));
+    assert!(!old.exists() && home.join(".cosmo-coder/state.json").is_file(), "освободилась — переносится");
+}

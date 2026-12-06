@@ -10,6 +10,7 @@ fn old_home_variable_still_works() {
     let o = Command::new(BIN)
         .arg("status")
         .env_remove("COSMOCODER_HOME")
+        .env_remove("COSMOCODER_KEYSTORE")
         .env("STEAMWORKERS_HOME", t.path())
         .env("STEAMWORKERS_KEYSTORE", "file")
         .output()
