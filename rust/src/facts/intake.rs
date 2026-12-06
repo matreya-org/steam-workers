@@ -167,10 +167,11 @@ pub fn project_of(env: &Env, file: &Path) -> PathBuf {
 
 const MAX_NAMES: usize = 5000;
 
-/// Имена папки проекта и всего внутри (от 4 знаков). Скрытые и игнорируемые git имена тоже: они самые личные.
-pub fn private_names(project: &Path) -> Vec<String> {
-    let walk = ignore::WalkBuilder::new(project)
-        .hidden(false)
+/// Обход папки проекта: без `.gitignore` и глобальных правил (скрытое и игнорируемое — самое личное), ссылки не
+/// раскрываются, `.git`, `target` и `node_modules` пропускаются, порядок по именам.
+pub(super) fn walker(project: &Path) -> ignore::WalkBuilder {
+    let mut b = ignore::WalkBuilder::new(project);
+    b.hidden(false)
         .parents(false)
         .ignore(false)
         .git_ignore(false)
@@ -179,8 +180,13 @@ pub fn private_names(project: &Path) -> Vec<String> {
         .require_git(false)
         .follow_links(false)
         .sort_by_file_name(|a, b| a.cmp(b))
-        .filter_entry(|e| e.depth() == 0 || !(e.file_name() == ".git" || e.file_type().map(|t| t.is_dir()).unwrap_or(false) && ["target", "node_modules"].iter().any(|d| e.file_name() == *d)))
-        .build();
+        .filter_entry(|e| e.depth() == 0 || !(e.file_name() == ".git" || e.file_type().map(|t| t.is_dir()).unwrap_or(false) && ["target", "node_modules"].iter().any(|d| e.file_name() == *d)));
+    b
+}
+
+/// Имена папки проекта и всего внутри (от 4 знаков). Скрытые и игнорируемые git имена тоже: они самые личные.
+pub fn private_names(project: &Path) -> Vec<String> {
+    let walk = walker(project).build();
     let mut seen = std::collections::HashSet::new();
     let mut names = Vec::new();
     for e in walk.take(MAX_NAMES).flatten() {

@@ -15,6 +15,7 @@ use tokio::net::TcpListener;
 use steam_workers::chain::MEASURED_MODEL;
 use steam_workers::facts::FactsError;
 use steam_workers::facts::env::{Env, SearchService};
+use steam_workers::facts::flow::{self, Line};
 use steam_workers::facts::intake::{self, Query};
 use steam_workers::facts::prompt::{Label, Why};
 use steam_workers::facts::report::{self, DISCLAIMER, Fact, Report, Source};
@@ -1180,4 +1181,142 @@ async fn facts_cli_never_touches_network() {
     }
     assert_eq!(d.names(&d.requests_dir()).len(), 2, "две заявки, отказы ничего не пишут");
     assert_eq!((or_hits.load(Ordering::SeqCst), par_hits.load(Ordering::SeqCst), exa_hits.load(Ordering::SeqCst)), (0, 0, 0));
+}
+
+// ----- шаги для окна -----
+
+fn flow_line(text: &str, checked: bool) -> Line {
+    Line { text: text.into(), line: Some(LINE.into()), checked, note: None }
+}
+
+impl World {
+    /// Проверка через шаги окна; возвращает итог и всё объявленное `progress`.
+    async fn flow_check(&self, source: Source, queries: &[Query]) -> (flow::Outcome, Vec<String>) {
+        let said = Mutex::new(Vec::new());
+        let progress = |s: &str| said.lock().unwrap().push(s.to_string());
+        let consent = intake::queries_hash(queries, MEASURED_MODEL);
+        let out = flow::check(&self.inner, &self.env, source, queries, &consent, MEASURED_MODEL, &progress).await;
+        (out, said.into_inner().unwrap())
+    }
+}
+
+fn notes() -> Source {
+    Source::File { name: "notes.md".into() }
+}
+
+#[tokio::test]
+async fn phrase_flow_sends_exactly_the_phrase() {
+    let w = world(agree()).await;
+    assert!(flow::phrase_line(&w.env, &format!("Token {STORED} is old")).is_err());
+    let line = flow::phrase_line(&w.env, "  Copper wire conducts electricity very well ").unwrap();
+    assert_eq!(line, Line { text: "Copper wire conducts electricity very well".into(), line: None, checked: true, note: None });
+    let (out, said) = w.flow_check(Source::Phrase, &flow::queries(&[line])).await;
+    assert!(out.error.is_none(), "{:?}", out.error);
+    assert_eq!(w.searches(), ["Copper wire conducts electricity very well"]);
+    let rep = out.report.expect("отчёт");
+    assert_eq!((rep.source.clone(), rep.facts[0].line.clone()), (Source::Phrase, None));
+    assert_eq!(said, vec!["claim 1/1".to_string(), format!("report {}", rep.id)], "строки хода переданы как есть");
+}
+
+#[tokio::test]
+async fn unchecked_lines_are_not_searched() {
+    let w = world(agree()).await;
+    let c = intake::Candidate { line: LINE.into(), claim: "Granite is an igneous rock formed from magma".into(), checked: false, note: Some("длинное".into()) };
+    assert_eq!(flow::lines(vec![c]), vec![Line { text: "Granite is an igneous rock formed from magma".into(), line: Some(LINE.into()), checked: false, note: Some("длинное".into()) }]);
+    let lines = vec![flow_line("Copper wire conducts electricity very well", true), flow_line("Granite is an igneous rock formed from magma", false)];
+    let queries = flow::queries(&lines);
+    assert_eq!(queries, vec![q("Copper wire conducts electricity very well")]);
+    let (out, _) = w.flow_check(notes(), &queries).await;
+    assert!(out.report.is_some() && out.error.is_none());
+    assert_eq!(w.searches(), ["Copper wire conducts electricity very well"]);
+}
+
+#[tokio::test]
+async fn edited_bad_line_sends_nothing() {
+    let w = world(agree()).await;
+    for bad in [String::new(), "я".repeat(301)] {
+        let (out, said) = w.flow_check(notes(), &flow::queries(&[flow_line(&bad, true)])).await;
+        assert!(matches!(out.error, Some(FactsError::BadQuery(_))), "{:?}", out.error);
+        assert!(out.report.is_none() && said.is_empty());
+    }
+    w.silent();
+}
+
+#[tokio::test]
+async fn halt_after_report_still_shows_report() {
+    let w = world_with(KeyBeh { usage: vec![0.0, 0.01], ..capped() }, agree(), pages_ok(), true).await;
+    let (out, said) = w.flow_check(notes(), &[q(CLAIM)]).await;
+    assert_eq!(out.error, Some(FactsError::Halted));
+    let rep = out.report.expect("отчёт виден и после остановки");
+    assert_eq!(rep.id, report_id(&said));
+    assert_eq!(Report::load(&w.env, &rep.id).unwrap(), rep);
+}
+
+#[test]
+fn models_put_measured_first() {
+    assert_eq!(flow::models(&["a:free".to_string(), MEASURED_MODEL.to_string()]), vec![(MEASURED_MODEL.to_string(), true), ("a:free".to_string(), false)]);
+    assert_eq!(flow::models(&[]), vec![(MEASURED_MODEL.to_string(), true)]);
+    assert_eq!(flow::PROVIDER, "OpenRouter");
+}
+
+#[test]
+fn progress_lines_are_for_people() {
+    assert_eq!(flow::progress_text("claim 2/5").as_deref(), Some("Утверждение 2 из 5"));
+    assert_eq!(flow::progress_text("report 0123456789abcdef"), None);
+    assert_eq!(flow::progress_text("что-то другое").as_deref(), Some("что-то другое"));
+}
+
+#[tokio::test]
+async fn project_files_skip_secrets_links_and_big() {
+    let w = world(agree()).await;
+    let ws = w.env.workspace.clone();
+    let proj = ws.join("Tide-Project");
+    std::fs::write(ws.join(".env"), "A=1").unwrap();
+    std::fs::write(proj.join("id_rsa"), "key").unwrap();
+    std::fs::create_dir_all(proj.join(".git")).unwrap();
+    std::fs::write(proj.join(".git").join("config"), "[core]").unwrap();
+    std::fs::write(proj.join("big.md"), "a".repeat(61_441)).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(proj.join("notes.md"), proj.join("link.md")).unwrap();
+    assert_eq!(flow::project_files(&w.env), vec![proj.join("notes.md")]);
+}
+
+#[test]
+fn request_states_follow_the_flow() {
+    let d = desk();
+    let f = d.file("proj/notes.md", 50);
+    let a = request::create(&d.env, &f).unwrap().id;
+    let r = flow::take_request(&d.env, &a, "app-1").unwrap();
+    assert_eq!((r.state, r.owner.as_deref()), (RState::Running, Some("app-1")));
+    assert_eq!(d.stored(&a).state, RState::Running);
+    flow::finish_request(&d.env, &a, Some("0123456789abcdef")).unwrap();
+    assert_eq!((d.stored(&a).state, d.stored(&a).report.as_deref()), (RState::Done, Some("0123456789abcdef")));
+
+    let b = request::create(&d.env, &f).unwrap().id;
+    flow::take_request(&d.env, &b, "app-1").unwrap();
+    flow::finish_request(&d.env, &b, None).unwrap();
+    assert_eq!(d.stored(&b).state, RState::Failed);
+
+    let c = request::create(&d.env, &f).unwrap().id;
+    flow::decline_request(&d.env, &c, "app-1").unwrap();
+    assert_eq!((d.stored(&c).state, d.stored(&c).owner.as_deref()), (RState::Declined, Some("app-1")));
+
+    assert_eq!(flow::take_request(&d.env, &a, "app-1").unwrap_err(), "Заявка уже не ждёт");
+}
+
+#[test]
+fn take_request_refusals_are_plain() {
+    let d = desk();
+    let f = d.file("proj/notes.md", 50);
+    assert_eq!(flow::take_request(&d.env, "0123456789abcdef", "app-1").unwrap_err(), "Заявки нет");
+    let old = request::create(&d.env, &f).unwrap().id;
+    d.rewrite(&old, |v| v["created"] = json!(steam_workers::state::now_secs() - 1801.0));
+    assert_eq!(flow::take_request(&d.env, &old, "app-1").unwrap_err(), "Заявка устарела: прошло больше 30 минут");
+    let gone = request::create(&d.env, &f).unwrap().id;
+    let back = request::create(&d.env, &f).unwrap().id;
+    request::set_state(&d.env, &back, RState::Interrupted, Some("old-app"), None).unwrap();
+    assert_eq!(flow::take_request(&d.env, &back, "app-1").unwrap().owner.as_deref(), Some("app-1"), "прерванную можно взять заново");
+    std::fs::remove_file(&f).unwrap();
+    assert_eq!(flow::take_request(&d.env, &gone, "app-1").unwrap_err(), "файла нет или он не открылся");
+    assert_eq!(d.stored(&gone).state, RState::Waiting, "отказ заявку не меняет");
 }
