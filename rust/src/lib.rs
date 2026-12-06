@@ -8,6 +8,7 @@ pub mod gui;
 mod gui_facts;
 pub mod keystore;
 pub mod launch;
+pub mod legacy;
 pub mod oauth;
 pub mod openrouter;
 pub mod paths;
@@ -235,6 +236,12 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
 
 pub fn cli_main() {
     let cli = Cli::parse();
+    // команды, которые запускает нейросеть, системное хранилище ключей не открывают и папку данных не переносят
+    let mode = match &cli.cmd {
+        Some(Cmd::GitCredential { .. } | Cmd::Facts { .. } | Cmd::Publish { .. }) => legacy::Mode::DirOnly,
+        _ => legacy::Mode::Full,
+    };
+    legacy::migrate_once(mode);
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("не удалось запустить среду выполнения");
     #[cfg(not(target_os = "android"))]
     if cli.cmd.is_none() {
@@ -254,6 +261,7 @@ pub fn cli_main() {
 #[cfg(not(target_os = "android"))]
 /// Точка входа оконной программы: окно открывается на главном потоке (требование macOS).
 pub fn gui_main() {
+    legacy::migrate_once(legacy::Mode::Full);
     let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(r) => r,
         Err(e) => return report_gui_error(&e.to_string()),

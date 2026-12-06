@@ -1,20 +1,20 @@
 //! Хранилище ключа OpenRouter: системное (Связка ключей macOS, Диспетчер учётных данных Windows, Secret Service) с запасным файлом.
-//! Имена совпадают с версией на Python (служба `steam-workers`, учётная запись `openrouter`), поэтому ключ, сохранённый там, читается здесь.
+//! Служба `cosmo-coder`, учётные записи `openrouter` и `search`; записи прежней службы `steam-workers` переносит `legacy`.
 use crate::facts::env::SearchService;
 use crate::paths;
 
-const SERVICE: &str = "steam-workers";
+use crate::legacy;
 const ACCOUNT: &str = "openrouter";
 const SEARCH_ACCOUNT: &str = "search";
 
 fn file_only() -> bool {
-    std::env::var("STEAMWORKERS_KEYSTORE").map(|v| v == "file").unwrap_or(false)
+    legacy::env("KEYSTORE").as_deref() == Some("file")
 }
 
 pub fn get_key() -> Option<String> {
     #[cfg(not(target_os = "android"))]
     if !file_only() {
-        if let Ok(e) = keyring::Entry::new(SERVICE, ACCOUNT) {
+        if let Ok(e) = keyring::Entry::new(legacy::keyring_service(ACCOUNT), ACCOUNT) {
             if let Ok(p) = e.get_password() {
                 if !p.trim().is_empty() {
                     return Some(p.trim().to_string());
@@ -46,8 +46,9 @@ pub fn write_private(file: &std::path::Path, text: &str) -> std::io::Result<()> 
 pub fn set_key(key: &str) -> anyhow::Result<String> {
     #[cfg(not(target_os = "android"))]
     if !file_only() {
-        if let Ok(e) = keyring::Entry::new(SERVICE, ACCOUNT) {
+        if let Ok(e) = keyring::Entry::new(legacy::NEW_SERVICE, ACCOUNT) {
             if e.set_password(key).is_ok() && e.get_password().map(|p| p == key).unwrap_or(false) {
+                legacy::drop_old(ACCOUNT);
                 return Ok("системное хранилище".to_string());
             }
         }
@@ -55,6 +56,7 @@ pub fn set_key(key: &str) -> anyhow::Result<String> {
     paths::ensure()?;
     let f = paths::key_file();
     write_private(&f, key)?;
+    legacy::drop_old(ACCOUNT); // иначе старая запись хранилища перебивала бы файл
     Ok(format!("файл {} (слабее системного хранилища)", f.display()))
 }
 
@@ -63,7 +65,7 @@ pub fn set_key(key: &str) -> anyhow::Result<String> {
 pub fn get_search_key() -> Option<(SearchService, String)> {
     #[cfg(not(target_os = "android"))]
     if !file_only() {
-        if let Ok(e) = keyring::Entry::new(SERVICE, SEARCH_ACCOUNT) {
+        if let Ok(e) = keyring::Entry::new(legacy::keyring_service(SEARCH_ACCOUNT), SEARCH_ACCOUNT) {
             if let Some(found) = e.get_password().ok().and_then(|p| parse_search(&p)) {
                 return Some(found);
             }
@@ -77,6 +79,7 @@ pub fn get_search_key() -> Option<(SearchService, String)> {
 pub fn set_search_key(service: SearchService, key: &str) -> anyhow::Result<()> {
     let text = search_json(service, key)?;
     let saved = search_to_keyring(&text)?;
+    legacy::drop_old(SEARCH_ACCOUNT);
     if !saved {
         paths::ensure()?;
         write_search_file(&paths::data_dir().join("search-key"), service, key)?;
@@ -92,7 +95,7 @@ pub fn set_search_key(service: SearchService, key: &str) -> anyhow::Result<()> {
 fn search_to_keyring(text: &str) -> anyhow::Result<bool> {
     #[cfg(not(target_os = "android"))]
     if !file_only() {
-        if let Ok(e) = keyring::Entry::new(SERVICE, SEARCH_ACCOUNT) {
+        if let Ok(e) = keyring::Entry::new(legacy::NEW_SERVICE, SEARCH_ACCOUNT) {
             if e.set_password(text).is_ok() && e.get_password().map(|p| p == text).unwrap_or(false) {
                 drop_search_file(&paths::data_dir())?;
                 return Ok(true);

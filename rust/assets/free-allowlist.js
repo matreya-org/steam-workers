@@ -4,7 +4,7 @@
 const ALLOW = new Set(["deepseek-v4.1-flash-free", "hy4-flash-free"])
 
 export default {
-  id: "steamworkers.free-allowlist",
+  id: "cosmocoder.free-allowlist",
   async setup(ctx) {
     await ctx.model.transform((models) => {
       for (const m of models.list("opencode")) {

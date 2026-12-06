@@ -1,15 +1,16 @@
-//! Папка данных `~/.steam-workers` (или `STEAMWORKERS_HOME`): та же раскладка, что у версии на Python.
+//! Папка данных `~/.cosmo-coder` (или `COSMOCODER_HOME`). Перенос из прежней `~/.steam-workers` — в `legacy`.
 use std::path::PathBuf;
+use std::sync::OnceLock;
+
+/// Папка, выбранная при запуске (`legacy::migrate_once`); без запуска (тесты библиотеки) — по умолчанию.
+static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub(crate) fn set_data_dir(dir: PathBuf) {
+    let _ = DATA_DIR.set(dir);
+}
 
 pub fn data_dir() -> PathBuf {
-    if let Ok(p) = std::env::var("STEAMWORKERS_HOME") {
-        if !p.is_empty() {
-            return PathBuf::from(p);
-        }
-    }
-    directories::UserDirs::new()
-        .map(|u| u.home_dir().join(".steam-workers"))
-        .unwrap_or_else(|| PathBuf::from(".steam-workers"))
+    DATA_DIR.get().cloned().unwrap_or_else(crate::legacy::default_data_dir)
 }
 
 pub fn state_file() -> PathBuf {

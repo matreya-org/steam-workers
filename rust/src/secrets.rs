@@ -33,12 +33,21 @@ const KEY_PATTERNS: &str = concat!(
 /// Что нельзя отдавать целиком: всё, внутри чего лежат наши данные или домашняя папка, сами данные (кроме рабочей
 /// папки нейросети) и папки с ключами.
 pub fn forbidden(dir: &Path, data_dir: &Path) -> bool {
+    let old = crate::legacy::old_data_dir().filter(|o| o.exists());
+    forbidden_with(dir, data_dir, old.as_deref())
+}
+
+/// То же с явной папкой прежней версии: если после переезда рядом осталась `~/.steam-workers`, её не отдаём целиком
+/// и по частям, включая её старую рабочую папку.
+fn forbidden_with(dir: &Path, data_dir: &Path, old_data_dir: Option<&Path>) -> bool {
     let real = |p: std::path::PathBuf| p.canonicalize().unwrap_or(p);
     let data = real(data_dir.to_path_buf());
     let home = directories::UserDirs::new().map(|u| real(u.home_dir().to_path_buf()));
+    let old = old_data_dir.map(|o| real(o.to_path_buf())).filter(|o| *o != data);
     data.starts_with(dir)
         || home.is_some_and(|h| h.starts_with(dir))
         || dir.starts_with(&data) && !dir.starts_with(data.join("agent").join("sandbox"))
+        || old.is_some_and(|o| o.starts_with(dir) || dir.starts_with(&o))
         || in_key_folder(dir)
 }
 
@@ -67,6 +76,19 @@ impl Scanner {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn forbidden_covers_old_data_dir() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().canonicalize().unwrap(); // как у publish: путь папки уже канонический
+        let (data, old) = (root.join(".cosmo-coder"), root.join(".steam-workers"));
+        std::fs::create_dir_all(data.join("agent/sandbox/site")).unwrap();
+        std::fs::create_dir_all(old.join("agent/sandbox/site")).unwrap();
+        assert!(forbidden_with(&old, &data, Some(&old)));
+        assert!(forbidden_with(&old.join("agent/sandbox/site"), &data, Some(&old)));
+        assert!(!forbidden_with(&data.join("agent/sandbox/site"), &data, Some(&old)));
+        assert!(!forbidden_with(&old, &data, None), "без старой папки правило не действует");
+    }
 
     #[test]
     fn scanner_finds_key_shapes_and_given_values() {

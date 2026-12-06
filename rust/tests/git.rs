@@ -447,6 +447,40 @@ fn agent_notes_are_added_updated_and_never_wipe_the_users_file() {
 }
 
 #[test]
+fn agent_notes_replace_the_section_of_the_old_name() {
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("AGENTS.md");
+    std::fs::write(&f, "mine\n<!-- steam-workers git -->\nold text /old/exe\n<!-- /steam-workers git -->\ntail\n").unwrap();
+    steam_workers::launch::write_git_notes(&f, Path::new("/new/exe")).unwrap();
+    let t = std::fs::read_to_string(&f).unwrap();
+    assert!(t.starts_with("mine\n") && t.ends_with("tail\n") && t.contains("/new/exe"), "{}", t);
+    assert!(!t.contains("steam-workers") && !t.contains("/old/exe"), "{}", t);
+    assert_eq!(t.matches("<!-- cosmo-coder git -->").count(), 1, "{}", t);
+}
+
+#[test]
+fn agent_notes_merge_old_and_new_sections_into_one() {
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("AGENTS.md");
+    std::fs::write(&f, "<!-- cosmo-coder git -->\nnew /a\n<!-- /cosmo-coder git -->\nmid\n<!-- steam-workers git -->\nold /b\n<!-- /steam-workers git -->\nend\n").unwrap();
+    steam_workers::launch::write_git_notes(&f, Path::new("/c/exe")).unwrap();
+    let t = std::fs::read_to_string(&f).unwrap();
+    assert_eq!(t.matches("## GitHub and GitLab").count(), 1, "{}", t);
+    assert!(t.contains("mid\n") && t.contains("end\n") && t.contains("/c/exe") && !t.contains("steam-workers"), "{}", t);
+}
+
+#[test]
+fn commit_signature_of_the_old_name_is_rewritten() {
+    use steam_workers::{gitconnect::Host, launch::write_git_identity};
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join(".gitconfig");
+    std::fs::write(&f, "# steam-workers\n[user]\n\tname = old\n").unwrap();
+    write_git_identity(&f, Host::GitHub, "fresh", Some(7)).unwrap();
+    let t = std::fs::read_to_string(&f).unwrap();
+    assert!(t.starts_with("# cosmo-coder\n") && t.contains("name = fresh") && !t.contains("old"), "{}", t);
+}
+
+#[test]
 fn commit_signature_follows_the_connected_account() {
     use steam_workers::{gitconnect::Host, launch::write_git_identity};
     let d = tempfile::tempdir().unwrap();

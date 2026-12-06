@@ -163,7 +163,7 @@ pub async fn start_router(key: String) -> anyhow::Result<Running> {
 /// Фильтр моделей OpenCode: плагин, оставляющий только модели без обучения на запросах.
 pub const FREE_ALLOWLIST_JS: &str = include_str!("../assets/free-allowlist.js");
 /// Папка плагина рядом с opencode.json (путь в настройках относительный, чтобы не зависеть от вида путей в ОС).
-pub const FREE_ALLOWLIST_DIR: &str = "steamworkers-free-allowlist";
+pub const FREE_ALLOWLIST_DIR: &str = "cosmocoder-free-allowlist";
 /// Цвета Cosmo Coder для OpenCode. Один файл на все платформы: на Android сборка кладёт его к темам самого OpenCode,
 /// на компьютере его вшивает наш плагин (установленный OpenCode не меняется).
 pub const THEME_JSON: &str = include_str!("../assets/cosmo-coder-theme.json");
@@ -213,6 +213,8 @@ pub fn opencode_config(port: u16, token: &str, exe: &Path) -> Value {
 }
 
 fn write_free_allowlist(cfg_dir: &std::path::Path) -> std::io::Result<()> {
+    // папка плагина прежней версии: в настройках её больше нет, внутри только наш index.js
+    let _ = std::fs::remove_dir_all(cfg_dir.join(crate::legacy::OLD_ALLOWLIST_DIR));
     let dir = cfg_dir.join(FREE_ALLOWLIST_DIR);
     std::fs::create_dir_all(&dir)?;
     std::fs::write(dir.join("index.js"), FREE_ALLOWLIST_JS)
@@ -304,8 +306,8 @@ pub fn git_env(exe: &Path, data_dir: &Path, sites: &[String]) -> Vec<(String, St
     v
 }
 
-const NOTES_START: &str = "<!-- steam-workers git -->";
-const NOTES_END: &str = "<!-- /steam-workers git -->";
+const NOTES_START: &str = "<!-- cosmo-coder git -->";
+const NOTES_END: &str = "<!-- /cosmo-coder git -->";
 
 /// Подсказка нейросети в её заметках: наш раздел обновляется, остальной текст не трогаем.
 pub fn write_git_notes(file: &Path, exe: &Path) -> std::io::Result<()> {
@@ -324,12 +326,24 @@ pub fn write_git_notes(file: &Path, exe: &Path) -> std::io::Result<()> {
         exe.display(),
         NOTES_END
     );
-    let new = match (old.find(NOTES_START), old.find(NOTES_END)) {
-        (Some(a), Some(b)) if a < b => {
-            let rest = old[b + NOTES_END.len()..].strip_prefix('\n').unwrap_or(&old[b + NOTES_END.len()..]);
-            format!("{}{}{}", &old[..a], section, rest)
-        }
-        _ => format!("{}{}{}", old, if old.is_empty() { "" } else { "\n" }, section),
+    // все наши разделы (и с пометками прежнего имени) убираются, один новый встаёт на место первого
+    let mut rest = old.as_str();
+    let mut kept = String::new();
+    let mut at = None;
+    loop {
+        let found = [(NOTES_START, NOTES_END), crate::legacy::OLD_NOTES]
+            .into_iter()
+            .filter_map(|(s, e)| rest.find(s).and_then(|a| rest[a..].find(e).map(|b| (a, a + b + e.len()))))
+            .min();
+        let Some((a, b)) = found else { break };
+        kept.push_str(&rest[..a]);
+        at.get_or_insert(kept.len());
+        rest = rest[b..].strip_prefix('\n').unwrap_or(&rest[b..]);
+    }
+    kept.push_str(rest);
+    let new = match at {
+        Some(i) => format!("{}{}{}", &kept[..i], section, &kept[i..]),
+        None => format!("{}{}{}", kept, if kept.is_empty() { "" } else { "\n" }, section),
     };
     std::fs::write(file, new)
 }
@@ -339,12 +353,12 @@ fn git_hosts() -> Vec<Host> {
     Host::ALL.into_iter().filter(|h| !h.client_id().is_empty() || gitconnect::login(*h).is_some()).collect()
 }
 
-const IDENTITY_MARK: &str = "# steam-workers\n";
+const IDENTITY_MARK: &str = "# cosmo-coder\n";
 
 /// Подпись коммитов от имени подключённого аккаунта. Файл без нашей пометки не трогаем.
 pub fn write_git_identity(file: &Path, host: Host, login: &str, id: Option<u64>) -> std::io::Result<()> {
     match std::fs::read(file) {
-        Ok(old) if !old.starts_with(IDENTITY_MARK.as_bytes()) => return Ok(()),
+        Ok(old) if !old.starts_with(IDENTITY_MARK.as_bytes()) && !old.starts_with(crate::legacy::OLD_IDENTITY_MARK.as_bytes()) => return Ok(()),
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Ok(()),
         _ => {}
     }
@@ -559,6 +573,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn old_allowlist_dir_removed() {
+        let t = tempfile::tempdir().unwrap();
+        let old = t.path().join(crate::legacy::OLD_ALLOWLIST_DIR);
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("index.js"), "old").unwrap();
+        write_free_allowlist(t.path()).unwrap();
+        assert!(!old.exists());
+        assert!(t.path().join(FREE_ALLOWLIST_DIR).join("index.js").is_file());
+    }
+
+    #[test]
     fn opencode_config_keeps_paid_and_training_models_closed() {
         let c = opencode_config(1234, "t", Path::new("/opt/cc/steam-workers"));
         assert_eq!(c["model"], "steamworkers/free-auto");
@@ -571,7 +596,7 @@ mod tests {
         let rules = c["policies"].as_array().unwrap();
         assert!(rules.contains(&json!({"action": "integration.connect", "resource": "*", "effect": "deny"})));
         assert!(rules.contains(&json!({"action": "integration.use", "resource": "opencode#*", "effect": "deny"})));
-        assert_eq!(c["plugins"], json!(["./steamworkers-free-allowlist", "./cosmo-coder-theme"]));
+        assert_eq!(c["plugins"], json!(["./cosmocoder-free-allowlist", "./cosmo-coder-theme"]));
     }
 
     #[test]
