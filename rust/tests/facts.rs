@@ -908,22 +908,93 @@ fn running_of_previous_instance_is_interrupted() {
     assert_eq!(alive["instance"], "live");
     assert!(alive["time"].as_f64().unwrap() > 0.0);
 
-    request::recover(&d.env, "me");
+    let lock = request::window_lock(&d.env).unwrap().expect("замок свободен");
+    request::recover(&d.env, &lock, "me");
     assert_eq!((d.stored(&old).state, d.stored(&old).owner.as_deref()), (RState::Interrupted, Some("old")));
-    assert_eq!(d.stored(&live).state, RState::Running, "живой владелец не трогается");
+    assert_eq!(d.stored(&live).state, RState::Interrupted, "под замком окна свежая отметка не спасает");
     assert_eq!(d.stored(&me).state, RState::Running);
     assert_eq!(d.stored(&waiting).state, RState::Waiting);
-    assert_eq!(d.pending_ids(), sorted(vec![live.clone(), me.clone(), waiting.clone()]));
-
-    // отметка старше 15 с: «live» больше не запущено
-    let mark = json!({"instance": "live", "time": steam_workers::state::now_secs() - 16.0});
-    std::fs::write(d.env.data_dir.join("facts").join("alive.json"), mark.to_string()).unwrap();
-    assert!(!request::app_alive(&d.env));
-    request::recover(&d.env, "me");
-    assert_eq!(d.stored(&live).state, RState::Interrupted);
-    assert_eq!(d.stored(&me).state, RState::Running);
     assert_eq!(d.pending_ids(), sorted(vec![me, waiting]));
     assert!(d.names(&d.env.data_dir.join("facts")).iter().all(|n| !n.contains("tmp")));
+}
+
+#[test]
+fn recover_under_window_lock_ignores_fresh_mark() {
+    let d = desk();
+    let f = d.file("proj/notes.md", 50);
+    let id = request::create(&d.env, &f).unwrap().id;
+    request::set_state(&d.env, &id, RState::Running, Some("a"), None).unwrap();
+    request::heartbeat(&d.env, "a").unwrap();
+    let lock = request::window_lock(&d.env).unwrap().unwrap();
+    request::recover(&d.env, &lock, "b");
+    assert_eq!(d.stored(&id).state, RState::Interrupted);
+}
+
+#[test]
+fn waiting_requests_are_capped_at_ten() {
+    let d = desk();
+    let f = d.file("proj/notes.md", 50);
+    let first = request::create(&d.env, &f).unwrap().id;
+    for _ in 1..request::MAX_WAITING {
+        request::create(&d.env, &f).unwrap();
+    }
+    let err = request::create(&d.env, &f).unwrap_err().to_string();
+    assert_eq!(err, "Заявок ждёт уже 10. Разберите их в окне Cosmo Coder");
+    // устаревшая ждущая в счёт не идёт
+    d.rewrite(&first, |v| v["created"] = json!(steam_workers::state::now_secs() - request::WAIT_TTL_SECS - 1.0));
+    assert!(request::create(&d.env, &f).is_ok());
+}
+
+#[test]
+fn open_lists_interrupted_for_restart() {
+    let d = desk();
+    let f = d.file("proj/notes.md", 50);
+    let [run, declined, done, waiting] = std::array::from_fn(|_| request::create(&d.env, &f).unwrap().id);
+    request::set_state(&d.env, &run, RState::Running, Some("a"), None).unwrap();
+    request::set_state(&d.env, &declined, RState::Declined, Some("a"), None).unwrap();
+    request::set_state(&d.env, &done, RState::Done, Some("a"), None).unwrap();
+    let lock = request::window_lock(&d.env).unwrap().unwrap();
+    request::recover(&d.env, &lock, "b");
+    let open = request::open(&d.env);
+    let mut ids: Vec<(String, RState)> = open.iter().map(|r| (r.id.clone(), r.state)).collect();
+    ids.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut want = vec![(run, RState::Interrupted), (waiting, RState::Waiting)];
+    want.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(ids, want);
+}
+
+#[test]
+fn get_ignores_file_check() {
+    let d = desk();
+    let f = d.file("proj/notes.md", 50);
+    let id = request::create(&d.env, &f).unwrap().id;
+    request::set_state(&d.env, &id, RState::Running, Some("a"), None).unwrap();
+    std::fs::remove_file(&f).unwrap();
+    assert!(d.pending_ids().is_empty());
+    assert_eq!(request::get(&d.env, &id).map(|r| r.state), Some(RState::Running));
+    assert!(request::get(&d.env, "../x").is_none());
+}
+
+#[test]
+fn second_window_lock_is_refused() {
+    let d = desk();
+    let first = request::window_lock(&d.env).unwrap();
+    assert!(first.is_some());
+    assert!(request::window_lock(&d.env).unwrap().is_none());
+    drop(first);
+    assert!(request::window_lock(&d.env).unwrap().is_some());
+}
+
+#[test]
+fn variation_selectors_do_not_reach_chat() {
+    let d = desk();
+    let f = d.file("proj/notes.md", 50);
+    let id = request::create(&d.env, &f).unwrap().id;
+    let rep = Report { facts: vec![Fact { claim: "A\u{FE0F}B\u{E0100}C".into(), line: None, label: Label::NotFound, pages: vec![], search_errors: vec![] }], ..share_report() };
+    rep.save(&d.env).unwrap();
+    request::set_state(&d.env, &id, RState::Done, Some("a"), Some(&rep.id)).unwrap();
+    let text = request::share(&d.env, &id, &[1]).unwrap();
+    assert!(text.starts_with("1. «ABC» — "), "{text}");
 }
 
 #[test]

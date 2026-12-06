@@ -15,6 +15,8 @@ use crate::state::now_secs;
 pub const WAIT_TTL_SECS: f64 = 1800.0;
 /// Отметка «приложение запущено» моложе этого считается живой.
 pub const ALIVE_SECS: f64 = 15.0;
+/// Больше ждущих заявок не принимается: помощник в цикле не завалит окно.
+pub const MAX_WAITING: usize = 10;
 
 /// Утверждение в переданном тексте не длиннее этого (знаков Unicode).
 const MAX_CLAIM: usize = 300;
@@ -82,7 +84,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Файл годится для заявки: обычный, не ссылка, до 60 КБ, не секретный, строго внутри рабочей папки.
 /// Возвращает канонический путь. Содержимое не читается.
-fn check_file(env: &Env, file: &Path) -> Result<PathBuf, String> {
+pub(super) fn check_file(env: &Env, file: &Path) -> Result<PathBuf, String> {
     const SECRET: &str = "файл похож на секретный";
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if secret_name(&name) || in_key_folder(file) || env.scanner().has_secret(&name) {
@@ -139,9 +141,18 @@ fn all(env: &Env) -> Vec<Request> {
     out
 }
 
+/// «Ждёт» и ещё не устарела (заявка из будущего тоже не годится: иначе она не устаревала бы никогда).
+fn fresh_waiting(r: &Request, now: f64) -> bool {
+    r.state == State::Waiting && r.created <= now + ALIVE_SECS && now - r.created <= WAIT_TTL_SECS
+}
+
 /// Заявка на проверку файла. Ничего никуда не отправляет.
 pub fn create(env: &Env, file: &Path) -> anyhow::Result<Request> {
     let file = check_file(env, file).map_err(anyhow::Error::msg)?;
+    let now = now_secs();
+    if all(env).iter().filter(|r| fresh_waiting(r, now)).count() >= MAX_WAITING {
+        anyhow::bail!("Заявок ждёт уже {MAX_WAITING}. Разберите их в окне Cosmo Coder");
+    }
     let id = loop {
         let id = nonce();
         if !requests_dir(env).join(format!("{id}.json")).exists() {
@@ -159,17 +170,52 @@ pub fn pending(env: &Env) -> Vec<Request> {
     let now = now_secs();
     all(env)
         .into_iter()
-        .filter(|r| match r.state {
-            // заявка из будущего тоже не показывается: иначе она не устаревала бы никогда
-            State::Waiting => r.created <= now + ALIVE_SECS && now - r.created <= WAIT_TTL_SECS,
-            State::Running => true,
-            _ => false,
-        })
+        .filter(|r| fresh_waiting(r, now) || r.state == State::Running)
         .filter_map(|mut r| {
             r.file = check_file(env, &r.file).ok()?;
             Some(r)
         })
         .collect()
+}
+
+/// Заявка по номеру как записана: файл не проверяется (окно следит за своей идущей заявкой).
+pub fn get(env: &Env, id: &str) -> Option<Request> {
+    load(env, id)
+}
+
+/// Что окно показывает: `pending` и «прервана» с годным файлом, по времени создания.
+pub fn open(env: &Env) -> Vec<Request> {
+    let mut out = pending(env);
+    out.extend(all(env).into_iter().filter(|r| r.state == State::Interrupted).filter_map(|mut r| {
+        r.file = check_file(env, &r.file).ok()?;
+        Some(r)
+    }));
+    out.sort_by(|a, b| a.created.total_cmp(&b.created).then_with(|| a.id.cmp(&b.id)));
+    out
+}
+
+/// Замок «Бум Бум открыт в этом окне»: держится, пока жив (`facts/window.lock`).
+pub struct WindowLock {
+    lock: std::fs::File,
+}
+
+impl Drop for WindowLock {
+    // явно, как у run::Busy: копия дескриптора в дочернем процессе иначе держит замок дольше нас
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.lock);
+    }
+}
+
+/// `Ok(None)` — замок держит другое окно.
+pub fn window_lock(env: &Env) -> std::io::Result<Option<WindowLock>> {
+    std::fs::create_dir_all(facts_dir(env))?;
+    let file = std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(facts_dir(env).join("window.lock"))?;
+    match fs2::FileExt::try_lock_exclusive(&file) {
+        Ok(()) => Ok(Some(WindowLock { lock: file })),
+        Err(e) if e.raw_os_error().is_some() && e.raw_os_error() == fs2::lock_contended_error().raw_os_error() => Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// Новое состояние заявки. `owner` и `report` меняются, только если переданы. Без владельца пишется лишь «ждёт».
@@ -204,13 +250,15 @@ pub fn app_alive(env: &Env) -> bool {
     alive_mark(env).is_some()
 }
 
-/// При запуске окна: «идёт» у прежнего запуска, который больше не отмечается, становится «прервана».
-pub fn recover(env: &Env, instance: &str) {
-    let alive = alive_mark(env).map(|m| m.instance);
+/// При запуске окна под его замком: «идёт» у любого другого запуска становится «прервана». Живая отметка
+/// не учитывается: раз замок наш, другого живого окна нет (упавшее окно могло отметиться секунды назад).
+pub fn recover(env: &Env, _lock: &WindowLock, instance: &str) {
     for r in all(env) {
         let Some(owner) = r.owner.as_deref() else { continue };
-        if r.state == State::Running && owner != instance && alive.as_deref() != Some(owner) {
-            let _ = set_state(env, &r.id, State::Interrupted, None, None);
+        if r.state == State::Running && owner != instance {
+            if let Err(e) = set_state(env, &r.id, State::Interrupted, None, None) {
+                eprintln!("Заявка {} не отмечена прерванной: {e}", r.id);
+            }
         }
     }
 }
@@ -220,8 +268,8 @@ fn invisible(c: char) -> bool {
     matches!(c,
         '\u{00ad}' | '\u{0600}'..='\u{0605}' | '\u{061c}' | '\u{06dd}' | '\u{070f}' | '\u{0890}'..='\u{0891}' | '\u{08e2}'
         | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}'
-        | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{110cd}' | '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}'
-        | '\u{1d173}'..='\u{1d17a}' | '\u{e0001}' | '\u{e0020}'..='\u{e007f}')
+        | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{110cd}' | '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}'
+        | '\u{1d173}'..='\u{1d17a}' | '\u{e0001}' | '\u{e0020}'..='\u{e007f}' | '\u{e0100}'..='\u{e01ef}')
 }
 
 /// Утверждение для чата: без управляющих и невидимых символов и обратных кавычек; кавычки «, » и " — это ';
