@@ -142,8 +142,9 @@ pub fn take_request(env: &Env, id: &str, instance: &str) -> Result<Request, Stri
                 return Err("Заявка устарела: прошло больше 30 минут".into());
             }
         }
-        // «прервана» без владельца — подделка
+        // «прервана» без владельца — подделка; своя идущая — после «файл изменился» согласие показывается снова
         State::Interrupted if r.owner.is_some() => {}
+        State::Running if r.owner.as_deref() == Some(instance) => {}
         State::Interrupted => return Err(NONE.into()),
         _ => return Err("Заявка уже не ждёт".into()),
     }
@@ -152,14 +153,36 @@ pub fn take_request(env: &Env, id: &str, instance: &str) -> Result<Request, Stri
     request::get(env, id).ok_or_else(|| NONE.to_string())
 }
 
-/// Номер отчёта — «готова», без номера — «ошибка».
-pub fn finish_request(env: &Env, id: &str, report: Option<&str>) -> anyhow::Result<()> {
+/// Номер отчёта — «готова», без номера — «ошибка». Только своя идущая заявка: если другое окно уже пометило её
+/// «прервана», запоздалый итог её не трогает.
+pub fn finish_request(env: &Env, id: &str, instance: &str, report: Option<&str>) -> anyhow::Result<()> {
+    own_running(env, id, instance)?;
     match report {
         Some(rep) => request::set_state(env, id, State::Done, None, Some(rep)),
         None => request::set_state(env, id, State::Failed, None, None),
     }
 }
 
+/// Отклонить можно ждущую заявку или свою идущую.
 pub fn decline_request(env: &Env, id: &str, instance: &str) -> anyhow::Result<()> {
+    let r = request::get(env, id).ok_or_else(|| anyhow::anyhow!("Заявки нет"))?;
+    if r.state != State::Waiting {
+        own_running(env, id, instance)?;
+    }
     request::set_state(env, id, State::Declined, Some(instance), None)
+}
+
+/// Итог проверки по заявке: с отчётом — «готова»; без отчёта наружу ничего не ушло, заявка остаётся «идёт»
+/// (человек правит строки или отменяет).
+pub fn settle_request(env: &Env, id: &str, instance: &str, out: &Outcome) -> anyhow::Result<()> {
+    match &out.report {
+        Some(r) => finish_request(env, id, instance, Some(&r.id)),
+        None => Ok(()),
+    }
+}
+
+fn own_running(env: &Env, id: &str, instance: &str) -> anyhow::Result<()> {
+    let r = request::get(env, id).ok_or_else(|| anyhow::anyhow!("Заявки нет"))?;
+    anyhow::ensure!(r.state == State::Running && r.owner.as_deref() == Some(instance), "Заявка уже не у этого окна");
+    Ok(())
 }

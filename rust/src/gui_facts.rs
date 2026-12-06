@@ -256,7 +256,7 @@ impl FactsPage {
             if let (Some(id), Err(e)) = (&request, &result)
                 && *e != FactsError::ConsentChanged
             {
-                finish(&env, &live, id, None);
+                finish(&env, &live, id, &instance, None);
             }
             push(&live, &ctx, Event::Extracted { file, request, result });
         });
@@ -270,15 +270,11 @@ impl FactsPage {
         self.back = Some(Screen::Lines { source: source.clone(), lines, request: request.clone(), sent });
         self.screen = Screen::Running;
         let rt = self.rt.clone();
+        let instance = self.instance.clone();
         self.spawn(move |live, ctx| {
             let (env, inner) = match engine() {
                 Ok(e) => e,
-                Err(why) => {
-                    if let Some(id) = &request {
-                        finish(&Env::for_cli(), &live, id, None);
-                    }
-                    return push(&live, &ctx, Event::Note(why, true));
-                }
+                Err(why) => return push(&live, &ctx, Event::Checked { request, out: flow::Outcome { report: None, error: Some(FactsError::Io(why)) } }),
             };
             let (l, c) = (live.clone(), ctx.clone());
             let progress = move |s: &str| {
@@ -287,7 +283,12 @@ impl FactsPage {
             };
             let out = rt.block_on(flow::check(&inner, &env, source, &queries, &consent, &model, &progress));
             if let Some(id) = &request {
-                finish(&env, &live, id, out.report.as_ref().map(|r| r.id.as_str()));
+                if let Err(e) = flow::settle_request(&env, id, &instance, &out) {
+                    eprintln!("Заявка {id}: состояние не записалось: {e}");
+                }
+                if out.report.is_some() {
+                    live.lock().unwrap().current = None;
+                }
             }
             push(&live, &ctx, Event::Checked { request, out });
         });
@@ -322,6 +323,7 @@ impl FactsPage {
                 match result {
                     Ok(prepared) => self.screen = Screen::Consent { file, prepared, request },
                     Err(why) => {
+                        self.decline_own(request);
                         self.note = Some((why, true));
                         self.screen = Screen::Home;
                     }
@@ -353,18 +355,10 @@ impl FactsPage {
                         let picked = vec![false; report.facts.len()];
                         self.screen = Screen::Report { report, error: error.map(|e| e.to_string()), request, picked };
                     }
+                    // наружу ничего не ушло: назад к строкам (заявка остаётся «идёт» — править или отменить)
                     (None, error) => {
-                        let why = error.map(|e| e.to_string()).unwrap_or_default();
-                        match (&request, back) {
-                            (None, Some(lines)) => {
-                                self.screen = lines;
-                                self.note = Some((why, true));
-                            }
-                            _ => {
-                                let name = self.request_name(request.as_deref());
-                                self.fail(request.as_deref(), &name, why);
-                            }
-                        }
+                        self.screen = back.unwrap_or(Screen::Home);
+                        self.note = error.map(|e| (e.to_string(), true));
                     }
                 }
             }
@@ -387,11 +381,6 @@ impl FactsPage {
         }
     }
 
-    fn request_name(&self, id: Option<&str>) -> String {
-        let live = self.live.lock().unwrap();
-        id.and_then(|id| live.requests.iter().find(|r| r.id == id)).map(|r| file_name(&r.file)).unwrap_or_default()
-    }
-
     /// Шаг не удался: для заявки — её текст ошибки, иначе текст как есть; назад к началу.
     fn fail(&mut self, request: Option<&str>, name: &str, why: String) {
         let text = match request {
@@ -400,6 +389,20 @@ impl FactsPage {
         };
         self.note = Some((text, true));
         self.screen = Screen::Home;
+    }
+
+    /// «Отмена» или сбой чтения, когда заявка уже взята этим окном: она «отклонена». Ждущую не трогаем.
+    fn decline_own(&mut self, request: Option<String>) {
+        let Some(id) = request else { return };
+        if self.live.lock().unwrap().current.as_deref() != Some(id.as_str()) {
+            return;
+        }
+        let instance = self.instance.clone();
+        self.spawn(move |live, ctx| {
+            let done = flow::decline_request(&Env::for_cli(), &id, &instance).map_err(|e| e.to_string());
+            live.lock().unwrap().current = None;
+            push(&live, &ctx, Event::Note(done.err().unwrap_or_default(), true));
+        });
     }
 
     fn model_ui(&mut self, ui: &mut egui::Ui, choose: bool) {
@@ -543,7 +546,9 @@ impl FactsPage {
             .inner;
         if send {
             self.extract(file, &prepared, request);
-        } else if !cancel {
+        } else if cancel {
+            self.decline_own(request);
+        } else {
             self.screen = Screen::Consent { file, prepared, request };
         }
     }
@@ -562,20 +567,12 @@ impl FactsPage {
         }
         self.model_ui(ui, !sent);
         let (go, cancel) = ui
-            .horizontal(|ui| (primary_button(ui, !self.busy, "Искать").clicked(), ui.add_enabled(!self.busy, egui::Button::new("Отмена")).clicked()))
+            .horizontal(|ui| (primary_button(ui, !self.busy && lines.iter().any(|l| l.checked), "Искать").clicked(), ui.add_enabled(!self.busy, egui::Button::new("Отмена")).clicked()))
             .inner;
         if go {
             self.check(source, lines, request, sent);
         } else if cancel {
-            if let Some(id) = request {
-                let instance = self.instance.clone();
-                self.spawn(move |live, ctx| {
-                    let env = Env::for_cli();
-                    let done = flow::decline_request(&env, &id, &instance).map_err(|e| e.to_string());
-                    live.lock().unwrap().current = None;
-                    push(&live, &ctx, Event::Note(done.err().unwrap_or_default(), true));
-                });
-            }
+            self.decline_own(request);
         } else {
             self.screen = Screen::Lines { source, lines, request, sent };
         }
@@ -686,8 +683,9 @@ impl FactsPage {
 }
 
 /// Итог своей заявки: номер отчёта — «готова», без номера — «ошибка». Своей идущей заявки больше нет.
-fn finish(env: &Env, live: &Arc<Mutex<Live>>, id: &str, report: Option<&str>) {
-    if let Err(e) = flow::finish_request(env, id, report) {
+/// Заявку, которую уже пометило другое окно, итог не трогает (только запись в журнал).
+fn finish(env: &Env, live: &Arc<Mutex<Live>>, id: &str, instance: &str, report: Option<&str>) {
+    if let Err(e) = flow::finish_request(env, id, instance, report) {
         eprintln!("Заявка {id}: состояние не записалось: {e}");
     }
     live.lock().unwrap().current = None;

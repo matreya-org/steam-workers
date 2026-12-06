@@ -1289,12 +1289,12 @@ fn request_states_follow_the_flow() {
     let r = flow::take_request(&d.env, &a, "app-1").unwrap();
     assert_eq!((r.state, r.owner.as_deref()), (RState::Running, Some("app-1")));
     assert_eq!(d.stored(&a).state, RState::Running);
-    flow::finish_request(&d.env, &a, Some("0123456789abcdef")).unwrap();
+    flow::finish_request(&d.env, &a, "app-1", Some("0123456789abcdef")).unwrap();
     assert_eq!((d.stored(&a).state, d.stored(&a).report.as_deref()), (RState::Done, Some("0123456789abcdef")));
 
     let b = request::create(&d.env, &f).unwrap().id;
     flow::take_request(&d.env, &b, "app-1").unwrap();
-    flow::finish_request(&d.env, &b, None).unwrap();
+    flow::finish_request(&d.env, &b, "app-1", None).unwrap();
     assert_eq!(d.stored(&b).state, RState::Failed);
 
     let c = request::create(&d.env, &f).unwrap().id;
@@ -1337,4 +1337,50 @@ fn halt_is_recognised_in_both_forms() {
     assert!(flow::is_halt(&FactsError::Call(CallFail::Halted)));
     assert!(!flow::is_halt(&FactsError::Call(CallFail::DaySpent)));
     assert!(!flow::is_halt(&FactsError::Busy));
+}
+
+#[test]
+fn own_running_request_can_be_taken_again() {
+    // файл изменился после согласия: окно показывает согласие ещё раз, заявка у него же
+    let d = desk();
+    let f = d.file("proj/notes.md", 50);
+    let id = request::create(&d.env, &f).unwrap().id;
+    flow::take_request(&d.env, &id, "a").unwrap();
+    assert_eq!(flow::take_request(&d.env, &id, "a").unwrap().owner.as_deref(), Some("a"));
+    assert_eq!(flow::take_request(&d.env, &id, "b").unwrap_err(), "Заявка уже не ждёт");
+}
+
+#[test]
+fn late_finish_does_not_overwrite_recovery() {
+    // старое окно закрылось посреди проверки, новое пометило заявку «прервана»; запоздалый итог старого её не трогает
+    let d = desk();
+    let f = d.file("proj/notes.md", 50);
+    let id = request::create(&d.env, &f).unwrap().id;
+    flow::take_request(&d.env, &id, "old").unwrap();
+    let lock = request::window_lock(&d.env).unwrap().unwrap();
+    request::recover(&d.env, &lock, "new");
+    assert_eq!(d.stored(&id).state, RState::Interrupted);
+    assert!(flow::finish_request(&d.env, &id, "old", None).is_err());
+    assert!(flow::finish_request(&d.env, &id, "old", Some("0123456789abcdef")).is_err());
+    assert!(flow::decline_request(&d.env, &id, "old").is_err());
+    assert_eq!(d.stored(&id).state, RState::Interrupted);
+    // ждущую отклонить можно любому окну
+    let w = request::create(&d.env, &f).unwrap().id;
+    flow::decline_request(&d.env, &w, "new").unwrap();
+    assert_eq!(d.stored(&w).state, RState::Declined);
+}
+
+#[test]
+fn request_without_report_stays_running() {
+    // ничего не ушло (опечатка в строке, нет поиска, занято): заявка «идёт», человек правит строки или отменяет
+    let d = desk();
+    let f = d.file("proj/notes.md", 50);
+    let id = request::create(&d.env, &f).unwrap().id;
+    flow::take_request(&d.env, &id, "a").unwrap();
+    let none = flow::Outcome { report: None, error: Some(FactsError::BadQuery("Строка 1: фраза пустая".into())) };
+    flow::settle_request(&d.env, &id, "a", &none).unwrap();
+    assert_eq!(d.stored(&id).state, RState::Running);
+    let done = flow::Outcome { report: Some(Report { id: "0123456789abcdef".into(), ..sample() }), error: Some(FactsError::Halted) };
+    flow::settle_request(&d.env, &id, "a", &done).unwrap();
+    assert_eq!((d.stored(&id).state, d.stored(&id).report.as_deref()), (RState::Done, Some("0123456789abcdef")));
 }
