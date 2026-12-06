@@ -38,7 +38,7 @@ impl Shared {
 }
 
 /// Главное действие страницы: единственная залитая кнопка.
-fn primary_button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
+pub(crate) fn primary_button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
     ui.scope(|ui| {
         let w = &mut ui.visuals_mut().widgets;
         for (state, fill) in [(&mut w.inactive, ACCENT), (&mut w.hovered, ACCENT_HOVER), (&mut w.active, ACCENT)] {
@@ -74,7 +74,7 @@ fn mark_ui(ui: &mut egui::Ui, mark: Mark) {
     }
 }
 
-fn title(ui: &mut egui::Ui, text: &str) {
+pub(crate) fn title(ui: &mut egui::Ui, text: &str) {
     ui.label(egui::RichText::new(text).heading().strong());
 }
 
@@ -82,6 +82,7 @@ fn title(ui: &mut egui::Ui, text: &str) {
 enum Page {
     Start,
     Code,
+    Facts,
     Status,
     Expert,
 }
@@ -114,6 +115,7 @@ pub struct App {
     autostart_done: bool,
     git_scrolled: bool, // карточку с кодом уже прокрутили на глаза
     ctx: egui::Context,
+    facts: crate::gui_facts::FactsPage,
 }
 
 impl App {
@@ -129,11 +131,13 @@ impl App {
                 }
             }
         });
+        let facts = crate::gui_facts::FactsPage::new(rt.clone(), cc.egui_ctx.clone());
         let app = App {
             rt,
             shared: Arc::new(Mutex::new(Shared::default())),
             page: match std::env::var("STEAMWORKERS_PAGE").as_deref() {
                 Ok("code") => Page::Code,
+                Ok("facts") => Page::Facts,
                 Ok("status") => Page::Status,
                 Ok("expert") => Page::Expert,
                 _ => Page::Start,
@@ -145,6 +149,7 @@ impl App {
             autostart_done: false,
             git_scrolled: false,
             ctx: cc.egui_ctx.clone(),
+            facts,
         };
         app.refresh();
         app
@@ -526,6 +531,9 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
+        if self.facts.take_halted() {
+            self.shared.lock().unwrap().halted = true;
+        }
         let s = self.shared.lock().unwrap().clone();
 
         // автозапуск: один раз, если всё готово и пользователь уже соглашался с предупреждением
@@ -543,7 +551,7 @@ impl eframe::App for App {
                 ui.label(egui::RichText::new("Cosmo Coder").size(22.0).strong().color(space::TEXT));
             });
             ui.add_space(12.0);
-            for (p, label) in [(Page::Start, "Начало"), (Page::Code, "Программа для кода"), (Page::Status, "Состояние"), (Page::Expert, "Для опытных")] {
+            for (p, label) in [(Page::Start, "Начало"), (Page::Code, "Программа для кода"), (Page::Facts, "Бум Бум"), (Page::Status, "Состояние"), (Page::Expert, "Для опытных")] {
                 if ui.selectable_label(self.page == p, label).clicked() {
                     self.page = p;
                 }
@@ -557,6 +565,7 @@ impl eframe::App for App {
                 match self.page {
                     Page::Start => self.page_start(ui, &s),
                     Page::Code => self.page_code(ui, &s),
+                    Page::Facts => self.facts.ui(ui, s.key_present),
                     Page::Status => self.page_status(ui, &s),
                     Page::Expert => self.page_expert(ui),
                 }
@@ -720,6 +729,8 @@ impl App {
         if primary_button(ui, s.busy.is_empty() && !self.manual_key.trim().is_empty(), texts::BTN_SAVE_KEY).clicked() {
             self.save_manual();
         }
+        ui.separator();
+        self.facts.expert_ui(ui);
         ui.separator();
         ui.label("Команды в терминале: steam-workers launch opencode · launch claude · status · chain · router.");
         self.note_ui(ui, &s);

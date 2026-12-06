@@ -1320,3 +1320,21 @@ fn take_request_refusals_are_plain() {
     assert_eq!(flow::take_request(&d.env, &gone, "app-1").unwrap_err(), "файла нет или он не открылся");
     assert_eq!(d.stored(&gone).state, RState::Waiting, "отказ заявку не меняет");
 }
+
+#[test]
+fn only_web_links_are_clickable() {
+    for ok in ["https://pages.example/1", "http://pages.example/a?b=c", "HTTPS://Pages.Example/"] {
+        assert!(flow::web_link(ok), "{ok}");
+    }
+    for bad in ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "ftp://pages.example/", "pages.example/1", ""] {
+        assert!(!flow::web_link(bad), "{bad}");
+    }
+}
+
+#[test]
+fn halt_is_recognised_in_both_forms() {
+    assert!(flow::is_halt(&FactsError::Halted));
+    assert!(flow::is_halt(&FactsError::Call(CallFail::Halted)));
+    assert!(!flow::is_halt(&FactsError::Call(CallFail::DaySpent)));
+    assert!(!flow::is_halt(&FactsError::Busy));
+}

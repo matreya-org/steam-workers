@@ -4,6 +4,8 @@ pub mod facts;
 pub mod gitconnect;
 #[cfg(not(target_os = "android"))]
 pub mod gui;
+#[cfg(not(target_os = "android"))]
+mod gui_facts;
 pub mod keystore;
 pub mod launch;
 pub mod oauth;

@@ -89,6 +89,16 @@ pub fn progress_text(line: &str) -> Option<String> {
     Some(line.to_string())
 }
 
+/// Ссылку из отчёта можно открыть кликом, только если это страница в интернете (`http` или `https`).
+pub fn web_link(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https"))
+}
+
+/// Сработал предохранитель расходов: окно ставит общий флаг остановки.
+pub fn is_halt(e: &FactsError) -> bool {
+    matches!(e, FactsError::Halted | FactsError::Call(crate::router::CallFail::Halted))
+}
+
 /// Итог проверки: отчёт может быть и при ошибке (остановка после сохранения отчёта).
 #[derive(Debug)]
 pub struct Outcome {
