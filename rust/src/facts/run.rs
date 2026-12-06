@@ -25,6 +25,14 @@ pub struct Busy {
     _lock: std::fs::File,
 }
 
+impl Drop for Busy {
+    // Явно снимаем замок: копия дескриптора в только что запущенном дочернем процессе
+    // иначе держит его после закрытия нашего файла, и следующая проверка видит «занято».
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self._lock);
+    }
+}
+
 /// `Ok(None)` — замок держит другая проверка. Создаёт папки `facts/` и `facts/reports/`.
 pub fn try_busy(env: &Env) -> Result<Option<Busy>, FactsError> {
     let io = |e: std::io::Error| FactsError::Io(format!("Папка проверки недоступна: {e}"));

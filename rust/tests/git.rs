@@ -479,13 +479,22 @@ async fn publish_refuses_folders_holding_our_data_the_home_or_keys() {
     }
     assert!(s.calls("POST /gh").is_empty(), "ничего не отправлено");
     // домашняя папка запрещена, даже если данные программы лежат в другом месте
-    let house = root.path().join("house");
-    std::fs::create_dir_all(&house).unwrap();
-    std::fs::write(house.join("a.txt"), "x").unwrap();
+    #[cfg(not(windows))]
+    let house = {
+        let house = root.path().join("house");
+        std::fs::create_dir_all(&house).unwrap();
+        std::fs::write(house.join("a.txt"), "x").unwrap();
+        house
+    };
+    // Windows берёт профиль у системы, а не из HOME/USERPROFILE: проверяем настоящий,
+    // отказ приходит до любой отправки (а отправка была бы только на тестовый сервер)
+    #[cfg(windows)]
+    let house = directories::UserDirs::new().unwrap().home_dir().to_path_buf();
     let mut c = cmd(&data, port);
     c.env("HOME", &house).env("USERPROFILE", &house).args(["publish", house.to_str().unwrap(), "--name", "x"]);
     let o = tokio::task::spawn_blocking(move || c.output().unwrap()).await.unwrap();
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert!(s.calls("POST /gh").is_empty(), "домашняя папка не отправлена");
     let o = run(&data, port, &["publish", data.join("agent/sandbox/site").to_str().unwrap()], "").await;
     assert!(o.status.success(), "{}", text(&o));
 }
