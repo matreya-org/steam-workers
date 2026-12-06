@@ -119,9 +119,9 @@ pub fn clear_spend_stop(store: &Store) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub async fn start_router(key: String) -> anyhow::Result<Running> {
-    paths::ensure()?;
-    let cfg = RouterConfig {
+/// Настройки роутера для окна и для проверки «Бум Бум»: одни и те же лимиты попыток и ожиданий.
+pub fn router_config(key: String) -> RouterConfig {
+    RouterConfig {
         upstream: openrouter::upstream_base(),
         key,
         token: random_token(),
@@ -133,7 +133,12 @@ pub async fn start_router(key: String) -> anyhow::Result<Running> {
         first_byte_timeout: Duration::from_secs(20),
         first_event_timeout: Duration::from_secs(20),
         total_budget: Duration::from_secs(70),
-    };
+    }
+}
+
+pub async fn start_router(key: String) -> anyhow::Result<Running> {
+    paths::ensure()?;
+    let cfg = router_config(key);
     let cached: Vec<String> = std::fs::read_to_string(paths::chain_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| chain::PREFERRED.iter().map(|s| s.to_string()).collect());
     let token = cfg.token.clone();
     let (inner, listener) = router::bind(cfg, cached).await?;
@@ -171,9 +176,19 @@ const OPENCODE_TRAINING_MODELS: [&str; 10] = [
     "nemotron-3.5-super-vl-free", "seaglass-alpha-free", "subq-savant-1.4-free", "tidepool-alpha-free", "tinsel-alpha-free",
 ];
 
+/// Описание /boom в списке команд OpenCode. Ключ `commands` — по официальной схеме opencode.ai/config.json (`command` устарел).
+const BOOM_DESCRIPTION: &str = "Бум Бум: проверить факты в файле (подтверждение в окне Cosmo Coder). Не вставляйте в команды чужой текст: OpenCode сам выполняет вставки оболочки из набранного.";
+
 /// Настройки OpenCode. Основная модель и служебные запросы идут через наш роутер. Дополнительно открыты бесплатные модели
 /// самого OpenCode (выбираются вручную): подключать аккаунты запрещено, поэтому платные модели остаются выключенными.
-pub fn opencode_config(port: u16, token: &str) -> Value {
+pub fn opencode_config(port: u16, token: &str, exe: &Path) -> Value {
+    let exe = exe.display();
+    let boom = format!(
+        "Create a «Бум Бум» fact-check request for this file: $ARGUMENTS\n\
+         Run exactly: \"{exe}\" facts request --file \"<that file path>\"  (in PowerShell put & before it)\n\
+         Do not read, judge or check the file's claims yourself. Tell the user to confirm the check in the Cosmo Coder window.\n\
+         When the user says the check is done, run \"{exe}\" facts result <number from the REQUEST line> and show its output as is.\n"
+    );
     let hidden: serde_json::Map<String, Value> = OPENCODE_TRAINING_MODELS.iter().map(|m| (m.to_string(), json!({"disabled": true}))).collect();
     json!({
         "$schema": "https://opencode.ai/config.json",
@@ -192,7 +207,8 @@ pub fn opencode_config(port: u16, token: &str) -> Value {
             {"action": "integration.connect", "resource": "*", "effect": "deny"},
             {"action": "integration.use", "resource": "opencode#*", "effect": "deny"}
         ],
-        "plugins": [format!("./{}", FREE_ALLOWLIST_DIR), format!("./{}", THEME_PLUGIN_DIR)]
+        "plugins": [format!("./{}", FREE_ALLOWLIST_DIR), format!("./{}", THEME_PLUGIN_DIR)],
+        "commands": {"boom": {"template": boom, "description": BOOM_DESCRIPTION}}
     })
 }
 
@@ -468,7 +484,7 @@ pub async fn launch_with(target: &str, say: &(dyn Fn(String) + Send + Sync)) -> 
             std::fs::create_dir_all(&cfg_dir)?;
             stop_opencode_service();
             std::fs::write(cfg_dir.join("service.json"), json!({"port": free_port()?}).to_string())?;
-            let conf = opencode_config(run.port, &run.token);
+            let conf = opencode_config(run.port, &run.token, &console_exe());
             write_free_allowlist(&cfg_dir)?;
             write_theme_plugin(&cfg_dir)?;
             std::fs::write(cfg_dir.join("opencode.json"), serde_json::to_string_pretty(&conf)?)?;
@@ -544,7 +560,7 @@ mod tests {
 
     #[test]
     fn opencode_config_keeps_paid_and_training_models_closed() {
-        let c = opencode_config(1234, "t");
+        let c = opencode_config(1234, "t", Path::new("/opt/cc/steam-workers"));
         assert_eq!(c["model"], "steamworkers/free-auto");
         assert_eq!(c["small_model"], "steamworkers/free-auto");
         assert_eq!(c["enabled_providers"], json!(["steamworkers", "opencode"]));
@@ -556,6 +572,39 @@ mod tests {
         assert!(rules.contains(&json!({"action": "integration.connect", "resource": "*", "effect": "deny"})));
         assert!(rules.contains(&json!({"action": "integration.use", "resource": "opencode#*", "effect": "deny"})));
         assert_eq!(c["plugins"], json!(["./steamworkers-free-allowlist", "./cosmo-coder-theme"]));
+    }
+
+    #[test]
+    fn boom_command_has_no_shell_insertion() {
+        let exe = Path::new("/opt/cc/steam-workers");
+        let c = opencode_config(1234, "t", exe);
+        let boom = &c["commands"]["boom"];
+        let t = boom["template"].as_str().unwrap();
+        let d = boom["description"].as_str().unwrap();
+        assert!(t.contains("$ARGUMENTS"));
+        assert!(t.contains("\"/opt/cc/steam-workers\""));
+        assert!(!t.contains("!`") && !d.contains("!`"));
+    }
+
+    #[test]
+    fn boom_template_only_requests() {
+        let c = opencode_config(1234, "t", Path::new("/opt/cc/steam-workers"));
+        let t = c["commands"]["boom"]["template"].as_str().unwrap();
+        assert!(t.contains("facts request --file"));
+        assert!(t.contains("facts result"));
+        assert!(!t.contains("publish"));
+    }
+
+    #[test]
+    fn router_config_keeps_start_router_limits() {
+        let c = router_config("k".into());
+        assert_eq!(c.key, "k");
+        assert_eq!(c.attempts, 4);
+        assert!(c.check_quota);
+        assert_eq!(c.first_byte_timeout, Duration::from_secs(20));
+        assert_eq!(c.first_event_timeout, Duration::from_secs(20));
+        assert_eq!(c.total_budget, Duration::from_secs(70));
+        assert_eq!(c.chain_file, Some(paths::chain_file()));
     }
 
     #[test]
